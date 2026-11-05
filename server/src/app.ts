@@ -1,0 +1,83 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import Fastify from 'fastify';
+import { ApiError, type AppContext } from './context.ts';
+import { accountRoutes } from './routes/account.ts';
+import { adminRoutes } from './routes/admin.ts';
+import { catalogRoutes } from './routes/catalog.ts';
+import { paymentRoutes } from './routes/payments.ts';
+
+const ADMIN_DIST = join(import.meta.dirname, '..', '..', 'admin', 'dist');
+
+export async function buildApp(ctx: AppContext) {
+  const app = Fastify({
+    logger: ctx.config.env === 'test' ? false : { level: 'info' },
+    bodyLimit: 1024 * 1024,
+    trustProxy: ctx.config.env === 'production',
+  });
+
+  await app.register(helmet, {
+    // Product images are shown by the app, which lives on a different origin.
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'https:', 'data:'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+  });
+  await app.register(cors, {
+    origin: ctx.config.corsOrigins,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+  });
+  await app.register(cookie);
+  await app.register(multipart);
+  await app.register(rateLimit, { global: false });
+
+  app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown[] }, request, reply) => {
+    if (error instanceof ApiError) {
+      return reply.code(error.status).send({ error: error.code, ...error.extra });
+    }
+    if (error.validation) return reply.code(400).send({ error: 'invalid_input', message: error.message });
+    if (error.statusCode === 429) return reply.code(429).send({ error: 'rate_limited' });
+    if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: 'bad_request' });
+    request.log.error(error);
+    return reply.code(500).send({ error: 'server_error' });
+  });
+
+  app.get('/health', async () => ({ ok: true }));
+
+  accountRoutes(app, ctx);
+  catalogRoutes(app, ctx);
+  paymentRoutes(app, ctx);
+  adminRoutes(app, ctx);
+
+  // The admin panel is a static build. Unknown /admin paths load the app shell.
+  const hasAdminBuild = existsSync(join(ADMIN_DIST, 'index.html'));
+  if (hasAdminBuild) {
+    await app.register(fastifyStatic, { root: ADMIN_DIST, prefix: '/admin/', wildcard: false });
+    app.get('/admin', (_request, reply) => reply.redirect('/admin/', 302));
+  }
+  app.setNotFoundHandler((request, reply) => {
+    if (hasAdminBuild && request.method === 'GET' && request.url.startsWith('/admin/') && !request.url.startsWith('/admin/api/')) {
+      return reply.sendFile('index.html');
+    }
+    return reply.code(404).send({ error: 'not_found' });
+  });
+
+  return app;
+}

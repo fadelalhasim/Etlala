@@ -1,0 +1,175 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+
+export type Lang = 'ar' | 'en';
+
+const en = {
+  panel: 'Admin panel', overview: 'Overview', products: 'Products', import: 'Import', stores: 'Stores',
+  occasions: 'Occasions', pricing: 'Pricing', customers: 'Customers', payments: 'Payments',
+  signIn: 'Sign in', signOut: 'Sign out', email: 'Email', password: 'Password', switchLang: 'العربية',
+  save: 'Save', cancel: 'Cancel', add: 'Add', edit: 'Edit', close: 'Close', search: 'Search', all: 'All',
+  previous: 'Previous', next: 'Next', saved: 'Saved', loading: 'Loading…', noData: 'Nothing here yet', pageOf: 'Page {p} of {n}',
+  yes: 'Yes', no: 'No', active: 'Active', hidden: 'Hidden', review: 'Needs review', name: 'Name', status: 'Status', date: 'Date',
+  // Overview
+  usersTotal: 'Customers', looksTotal: 'Looks created', clicksTotal: 'Clicks to stores', revenue: 'Revenue',
+  thisWeek: '{n} this week', approxUsd: 'USD equivalent before store fees, {n} payments', looksDaily: 'Looks per day', clicksDaily: 'Store clicks per day',
+  last14: 'Last 14 days', topOccasions: 'Most requested occasions', catalogHealth: 'Catalog',
+  demoWarning: 'The catalog is fictional demo data. Remove it before launch.', removeDemo: 'Remove demo data',
+  confirmDemo: 'This deletes all demo products and the looks built from them. Continue?',
+  reviewWarning: '{n} products are waiting for review and are not being recommended.', openReview: 'Review now',
+  mismatchWarning: '{n} payments did not match the expected amount. Check them with the gateway.',
+  showData: 'Show the numbers', day: 'Day', count: 'Count',
+  // Products
+  addProduct: 'Add product', editProduct: 'Edit product', nameAr: 'Name (Arabic)', nameEn: 'Name (English)', brand: 'Brand',
+  store: 'Store', section: 'Section', women: 'Women', men: 'Men', category: 'Category', price: 'Price', currency: 'Currency',
+  color: 'Color', silhouette: 'Cut', length: 'Length', formality: 'Formality (1 casual, 5 formal)', modest: 'Modest',
+  imageUrl: 'Image link', buyUrl: 'Buy link', source: 'Source', none: 'None', missing: 'Missing',
+  selected: '{n} selected', approve: 'Approve', hide: 'Hide', setOccasions: 'Apply occasions',
+  skippedProducts: '{n} could not be approved because a category or color is missing. Open them to finish.',
+  // Import
+  importTitle: 'Import products', importHint: 'Upload a CSV from a store. Google Merchant style files work as they are.',
+  file: 'File', hideMissing: 'Hide this store\'s products that are not in the file', runImport: 'Import', importDone: 'Import finished',
+  created: 'Added', updated: 'Updated', inReview: 'Need review', hiddenCount: 'Hidden', errors: 'Row errors', row: 'Row',
+  history: 'Recent imports', downloadTemplate: 'Download a template', importNote: 'Products missing a category, color, section or occasion wait in review and are never recommended until approved. Re-importing refreshes prices and links and keeps your tags.',
+  // Stores
+  addStore: 'Add store', editStore: 'Edit store', website: 'Website', affiliate: 'Affiliate link template',
+  affiliateHint: 'Optional. Use {url} or {encoded_url} where the product link goes.', feedUrl: 'Feed link (https)', syncNow: 'Sync feed',
+  productsCount: 'Products', clicks: 'Clicks', demo: 'Demo',
+  // Occasions
+  addOccasion: 'Add occasion', occasionId: 'Code (English letters)', order: 'Order', occasionHint: 'Tag products with a new occasion before turning it on, or customers will get no looks for it.',
+  // Pricing
+  packs: 'Credit packs', credits: 'Credits', storeProduct: 'App Store / Play product id',
+  currencies: 'Currencies', rate: 'USD value of 1 unit', rateHint: 'Used to convert product prices into each customer\'s currency.',
+  freeCredits: 'Free looks for new accounts', gateway: 'Payment gateway',
+  gatewayMock: 'Test mode: no real money moves', gatewayTap: 'Tap Payments',
+  // Customers and payments
+  looks: 'Looks', joined: 'Joined', grant: 'Change credits', grantPrompt: 'Credits to add (use a minus sign to remove)',
+  amount: 'Amount', customer: 'Customer', reference: 'Gateway ref', deleted: 'Deleted account',
+  paid: 'Paid', pending: 'Pending', failed: 'Failed', mismatch: 'Amount mismatch', refunded: 'Refunded', sandbox: 'Test',
+  storeBillingOn: 'App Store and Google Play purchases are on. Their prices are set in App Store Connect and Play Console, not here. Prices below apply to web card payments.',
+  storeBillingOff: 'Store purchases are off. Add the RevenueCat keys to the server settings before release.',
+  storeProductHint: 'Must match the product id in both stores and in RevenueCat.',
+};
+
+const ar: typeof en = {
+  panel: 'لوحة التحكم', overview: 'نظرة عامة', products: 'المنتجات', import: 'الاستيراد', stores: 'المتاجر',
+  occasions: 'المناسبات', pricing: 'الأسعار', customers: 'العملاء', payments: 'المدفوعات',
+  signIn: 'تسجيل الدخول', signOut: 'تسجيل الخروج', email: 'البريد الإلكتروني', password: 'كلمة المرور', switchLang: 'English',
+  save: 'حفظ', cancel: 'إلغاء', add: 'إضافة', edit: 'تعديل', close: 'إغلاق', search: 'بحث', all: 'الكل',
+  previous: 'السابق', next: 'التالي', saved: 'تم الحفظ', loading: 'جارٍ التحميل…', noData: 'لا توجد بيانات بعد', pageOf: 'صفحة {p} من {n}',
+  yes: 'نعم', no: 'لا', active: 'نشط', hidden: 'مخفي', review: 'بانتظار المراجعة', name: 'الاسم', status: 'الحالة', date: 'التاريخ',
+  usersTotal: 'العملاء', looksTotal: 'الإطلالات المنشأة', clicksTotal: 'النقرات إلى المتاجر', revenue: 'الإيرادات',
+  thisWeek: '{n} هذا الأسبوع', approxUsd: 'بما يعادل الدولار قبل عمولة المتاجر، {n} عملية دفع', looksDaily: 'الإطلالات يوميًا', clicksDaily: 'نقرات المتاجر يوميًا',
+  last14: 'آخر 14 يومًا', topOccasions: 'المناسبات الأكثر طلبًا', catalogHealth: 'الكتالوج',
+  demoWarning: 'الكتالوج الحالي بيانات تجريبية وهمية. احذفها قبل الإطلاق.', removeDemo: 'حذف البيانات التجريبية',
+  confirmDemo: 'سيؤدي هذا إلى حذف جميع المنتجات التجريبية والإطلالات المبنية عليها. هل تريد المتابعة؟',
+  reviewWarning: '{n} منتج بانتظار المراجعة ولا يظهر في الاقتراحات.', openReview: 'مراجعة الآن',
+  mismatchWarning: '{n} عملية دفع لا يطابق مبلغها المبلغ المتوقع. راجعها مع بوابة الدفع.',
+  showData: 'عرض الأرقام', day: 'اليوم', count: 'العدد',
+  addProduct: 'إضافة منتج', editProduct: 'تعديل المنتج', nameAr: 'الاسم بالعربية', nameEn: 'الاسم بالإنجليزية', brand: 'الماركة',
+  store: 'المتجر', section: 'القسم', women: 'نسائي', men: 'رجالي', category: 'الفئة', price: 'السعر', currency: 'العملة',
+  color: 'اللون', silhouette: 'القصة', length: 'الطول', formality: 'درجة الرسمية (1 يومي، 5 رسمي)', modest: 'محتشم',
+  imageUrl: 'رابط الصورة', buyUrl: 'رابط الشراء', source: 'المصدر', none: 'بدون', missing: 'ناقص',
+  selected: 'تم تحديد {n}', approve: 'اعتماد', hide: 'إخفاء', setOccasions: 'تطبيق المناسبات',
+  skippedProducts: 'تعذر اعتماد {n} لنقص الفئة أو اللون. افتحها لإكمال البيانات.',
+  importTitle: 'استيراد المنتجات', importHint: 'ارفع ملف CSV من المتجر. الملفات بصيغة Google Merchant تعمل كما هي.',
+  file: 'الملف', hideMissing: 'إخفاء منتجات هذا المتجر غير الموجودة في الملف', runImport: 'استيراد', importDone: 'اكتمل الاستيراد',
+  created: 'أضيف', updated: 'حُدّث', inReview: 'بانتظار المراجعة', hiddenCount: 'أُخفي', errors: 'أخطاء الصفوف', row: 'الصف',
+  history: 'آخر عمليات الاستيراد', downloadTemplate: 'تنزيل نموذج', importNote: 'المنتجات التي ينقصها الفئة أو اللون أو القسم أو المناسبة تنتظر المراجعة ولا تظهر في الاقتراحات حتى تعتمدها. إعادة الاستيراد تحدّث الأسعار والروابط وتحافظ على تصنيفاتك.',
+  addStore: 'إضافة متجر', editStore: 'تعديل المتجر', website: 'الموقع', affiliate: 'قالب رابط العمولة',
+  affiliateHint: 'اختياري. ضع {url} أو {encoded_url} مكان رابط المنتج.', feedUrl: 'رابط الخلاصة (https)', syncNow: 'مزامنة الخلاصة',
+  productsCount: 'المنتجات', clicks: 'النقرات', demo: 'تجريبي',
+  addOccasion: 'إضافة مناسبة', occasionId: 'الرمز (بأحرف إنجليزية)', order: 'الترتيب', occasionHint: 'صنّف المنتجات بالمناسبة الجديدة قبل تفعيلها، وإلا فلن يحصل العملاء على إطلالات لها.',
+  packs: 'باقات الرصيد', credits: 'الرصيد', storeProduct: 'معرّف المنتج في App Store / Play',
+  currencies: 'العملات', rate: 'قيمة الوحدة بالدولار', rateHint: 'تستخدم لتحويل أسعار المنتجات إلى عملة كل عميل.',
+  freeCredits: 'الإطلالات المجانية للحسابات الجديدة', gateway: 'بوابة الدفع',
+  gatewayMock: 'وضع الاختبار: لا تُخصم أموال حقيقية', gatewayTap: 'Tap Payments',
+  looks: 'الإطلالات', joined: 'تاريخ الانضمام', grant: 'تعديل الرصيد', grantPrompt: 'الرصيد المراد إضافته (استخدم علامة السالب للخصم)',
+  amount: 'المبلغ', customer: 'العميل', reference: 'مرجع البوابة', deleted: 'حساب محذوف',
+  paid: 'مدفوع', pending: 'قيد الانتظار', failed: 'فشل', mismatch: 'المبلغ غير مطابق', refunded: 'مسترد', sandbox: 'تجريبي',
+  storeBillingOn: 'الشراء عبر App Store وGoogle Play مفعّل. تُحدَّد أسعارهما في App Store Connect وPlay Console وليس هنا، والأسعار أدناه للدفع بالبطاقة على الويب فقط.',
+  storeBillingOff: 'الشراء عبر المتاجر غير مفعّل. أضف مفاتيح RevenueCat إلى إعدادات الخادم قبل الإطلاق.',
+  storeProductHint: 'يجب أن يطابق معرّف المنتج في المتجرين وفي RevenueCat.',
+};
+
+const errors: Record<string, { ar: string; en: string }> = {
+  invalid_credentials: { ar: 'البريد أو كلمة المرور غير صحيحة', en: 'Wrong email or password' },
+  rate_limited: { ar: 'محاولات كثيرة، حاول بعد دقيقة', en: 'Too many attempts, try again in a minute' },
+  invalid_buy_url: { ar: 'رابط الشراء غير صالح', en: 'The buy link is not valid' },
+  invalid_image_url: { ar: 'رابط الصورة غير صالح', en: 'The image link is not valid' },
+  occasions_required: { ar: 'اختر مناسبة واحدة على الأقل قبل التفعيل', en: 'Pick at least one occasion before activating' },
+  invalid_category: { ar: 'اختر الفئة', en: 'Choose a category' },
+  invalid_color: { ar: 'اختر اللون', en: 'Choose a color' },
+  invalid_csv: { ar: 'تعذرت قراءة الملف. تأكد أنه CSV', en: 'Could not read the file. Check that it is a CSV' },
+  invalid_affiliate_template: { ar: 'يجب أن يحتوي القالب على {url} أو {encoded_url}', en: 'The template must contain {url} or {encoded_url}' },
+  invalid_feed_url: { ar: 'رابط الخلاصة يجب أن يبدأ بـ https', en: 'The feed link must start with https' },
+  feed_url_required: { ar: 'أضف رابط الخلاصة أولًا', en: 'Add a feed link first' },
+  feed_unreachable: { ar: 'تعذر الوصول إلى الخلاصة', en: 'Could not reach the feed' },
+  file_required: { ar: 'اختر ملفًا', en: 'Choose a file' },
+  occasion_exists: { ar: 'هذا الرمز مستخدم', en: 'This code is already used' },
+  invalid_input: { ar: 'تحقق من الحقول', en: 'Check the fields' },
+};
+
+type Key = keyof typeof en;
+
+interface I18n {
+  lang: Lang;
+  t: (key: Key, vars?: Record<string, string | number>) => string;
+  /** Picks the right language from a pair of database columns. */
+  pick: (row: { name_ar?: string; name_en?: string }) => string;
+  errorText: (code: string) => string;
+  setLang: (lang: Lang) => void;
+}
+
+const Context = createContext<I18n>(null as never);
+
+const stored = (): Lang => {
+  try {
+    return localStorage.getItem('admin-lang') === 'en' ? 'en' : 'ar';
+  } catch {
+    return 'ar';
+  }
+};
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLang] = useState<Lang>(stored);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.title = lang === 'ar' ? ar.panel : en.panel;
+    try {
+      localStorage.setItem('admin-lang', lang);
+    } catch {
+      /* Private windows can block storage. The choice just won't persist. */
+    }
+  }, [lang]);
+
+  const value = useMemo<I18n>(() => {
+    const dict = lang === 'ar' ? ar : en;
+    return {
+      lang,
+      setLang,
+      t: (key, vars) => Object.entries(vars ?? {}).reduce((text, [name, v]) => text.replace(`{${name}}`, String(v)), dict[key]),
+      pick: (row) => (lang === 'ar' ? row.name_ar : row.name_en) ?? '',
+      errorText: (code) => errors[code]?.[lang] ?? (lang === 'ar' ? 'حدث خطأ غير متوقع' : 'Something went wrong'),
+    };
+  }, [lang]);
+
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}
+
+export const useI18n = () => useContext(Context);
+
+/** Readable labels for the styling vocabulary. */
+export const VOCAB: Record<string, { ar: string; en: string }> = {
+  dress: { ar: 'فستان', en: 'Dress' }, abaya: { ar: 'عباية', en: 'Abaya' }, top: { ar: 'قطعة علوية', en: 'Top' },
+  bottom: { ar: 'قطعة سفلية', en: 'Bottom' }, suit: { ar: 'بدلة', en: 'Suit' }, thobe: { ar: 'ثوب', en: 'Thobe' },
+  outerwear: { ar: 'طبقة خارجية', en: 'Outerwear' }, shoes: { ar: 'حذاء', en: 'Shoes' }, bag: { ar: 'حقيبة', en: 'Bag' },
+  accessory: { ar: 'إكسسوار', en: 'Accessory' }, headwear: { ar: 'غطاء رأس', en: 'Headwear' },
+  a_line: { ar: 'قصة A', en: 'A-line' }, wrap: { ar: 'لف', en: 'Wrap' }, fitted: { ar: 'محددة', en: 'Fitted' },
+  straight: { ar: 'مستقيمة', en: 'Straight' }, empire: { ar: 'إمباير', en: 'Empire' }, flowy: { ar: 'انسيابية', en: 'Flowy' },
+  structured: { ar: 'مهيكلة', en: 'Structured' }, oversized: { ar: 'واسعة', en: 'Oversized' },
+  high_waist: { ar: 'خصر عال', en: 'High waist' }, wide_leg: { ar: 'ساق واسعة', en: 'Wide leg' },
+  tapered: { ar: 'مستدقة', en: 'Tapered' }, slim: { ar: 'ضيقة', en: 'Slim' },
+  short: { ar: 'قصير', en: 'Short' }, regular: { ar: 'عادي', en: 'Regular' }, midi: { ar: 'ميدي', en: 'Midi' }, maxi: { ar: 'طويل', en: 'Maxi' },
+};

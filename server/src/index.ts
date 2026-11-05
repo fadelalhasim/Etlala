@@ -1,0 +1,19 @@
+import { buildApp } from './app.ts';
+import { loadConfig } from './config.ts';
+import { createContext } from './context.ts';
+import { loadEnvFile } from './env.ts';
+
+loadEnvFile();
+const config = loadConfig();
+const ctx = createContext(config);
+const app = await buildApp(ctx);
+
+await app.listen({ port: config.port, host: config.host });
+
+const shutdown = async () => {
+  await app.close();
+  ctx.db.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
