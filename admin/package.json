@@ -8,6 +8,9 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
+    "@fontsource/amiri": "^5.3.1",
+    "@fontsource/aref-ruqaa": "^5.3.1",
+    "@fontsource/reem-kufi": "^5.3.1",
     "lucide-react": "^1.68.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

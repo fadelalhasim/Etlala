@@ -1,3 +1,6 @@
+import '@fontsource/aref-ruqaa/arabic-700.css';
+import '@fontsource/amiri/arabic-700.css';
+import '@fontsource/reem-kufi/arabic-700.css';
 import {
   ArrowRight, Building2, CalendarCheck, CalendarDays, CreditCard, Globe, LayoutDashboard, LogOut, Settings, Shirt, Sparkles, Store, Tags, Upload, Users,
 } from 'lucide-react';

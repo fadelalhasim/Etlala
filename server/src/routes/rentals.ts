@@ -5,9 +5,8 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify
 import { ApiError, type AppContext } from '../context.ts';
 import { now, type Db } from '../db/index.ts';
 import { currencyMap } from '../lib/money.ts';
-import { isOpen, publicShop, shopById, shopBySlug, today, type ShopRow } from '../services/shops.ts';
+import { COLOR, FONTS, categoriesOf, contrastWithWhite, isOpen, publicShop, shopById, shopBySlug, today, type ShopRow } from '../services/shops.ts';
 
-export const KINDS = ['wedding', 'engagement', 'henna', 'evening', 'suit', 'kids'] as const;
 const MAX_FRAMES = 72;
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
 export const MAX_RENT_DAYS = 30;
@@ -15,7 +14,7 @@ export const MAX_RENT_DAYS = 30;
 interface ItemRow {
   id: string;
   shop_id: string;
-  kind: string;
+  category: string;
   name: string;
   about: string | null;
   sizes: string | null;
@@ -37,11 +36,12 @@ interface ReservationBody {
   from?: string;
   to?: string;
   size?: string;
+  quantity?: number;
   note?: string;
 }
 
 interface ItemBody {
-  kind: string;
+  category: string;
   name: string;
   about?: string | null;
   sizes?: string | null;
@@ -96,6 +96,23 @@ function tellShop(ctx: AppContext, log: FastifyBaseLogger, shop: ShopRow, item: 
 }
 
 const DATE = { type: 'string', format: 'date' };
+const MAX_LOGO_BYTES = 1024 * 1024;
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+interface ShopBody {
+  name: string;
+  whatsapp: string;
+  address: string;
+  email?: string;
+  currency: string;
+  rentDays: number;
+  color: string;
+  font: (typeof FONTS)[number];
+  tagline: string;
+  categories: string[];
+  modes: { rent: boolean; sell: boolean; fit: boolean };
+  optionsLabel: string;
+}
 
 /** Public side: each shop's own page. */
 export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
@@ -115,7 +132,7 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
     const rows = db.all<ItemRow>('SELECT * FROM items WHERE shop_id = ? AND visible = 1 AND frames > 0 ORDER BY sort, created_at DESC', shop.id);
     return {
       items: rows.map((row) => ({
-        id: row.id, kind: row.kind, name: row.name, about: row.about, sizes: row.sizes,
+        id: row.id, category: row.category, name: row.name, about: row.about, sizes: row.sizes,
         rent: row.rent, sale: row.sale, deposit: row.deposit,
         frames: row.frames, media: `/media/${row.id}/${row.version}/`,
         held: heldDays(db, row.id),
@@ -140,6 +157,7 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
             from: DATE,
             to: DATE,
             size: { type: 'string', maxLength: 20 },
+            quantity: { type: 'integer', minimum: 1, maximum: 20 },
             note: { type: 'string', maxLength: 500 },
           },
         },
@@ -147,10 +165,13 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
     },
     async (request, reply) => {
       const { body } = request;
-      const item = db.get<{ name: string; shop_id: string }>('SELECT name, shop_id FROM items WHERE id = ? AND visible = 1 AND frames > 0', body.itemId);
+      const item = db.get<{ name: string; shop_id: string; rent: number | null }>('SELECT name, shop_id, rent FROM items WHERE id = ? AND visible = 1 AND frames > 0', body.itemId);
       const shop = item && shopById(db, item.shop_id);
       if (!item || !shop) throw new ApiError(404, 'item_not_found');
       if (!isOpen(shop)) throw new ApiError(403, 'shop_closed');
+      // Each shop takes only the kinds of request it offers.
+      const offered = { rent: shop.can_rent === 1 && !!item.rent, buy: shop.can_sell === 1, fitting: shop.can_fit === 1 }[body.kind];
+      if (!offered) throw new ApiError(400, 'not_offered');
       let { from, to } = body;
       if (body.kind === 'rent') {
         if (!from || !to || to < from || from < today() || to > addDays(from, MAX_RENT_DAYS)) throw new ApiError(400, 'invalid_dates');
@@ -161,10 +182,10 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
         if (from && from < today()) throw new ApiError(400, 'invalid_dates');
       }
       db.run(
-        `INSERT INTO reservations (id, item_id, kind, name, phone, from_date, to_date, size, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO reservations (id, item_id, kind, name, phone, from_date, to_date, size, quantity, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(), body.itemId, body.kind, body.name.trim(), body.phone.trim(), from ?? null, to ?? null,
-        body.size?.trim() || null, body.note?.trim() || null, now(),
+        body.size?.trim() || null, body.kind === 'buy' ? body.quantity ?? 1 : 1, body.note?.trim() || null, now(),
       );
       tellShop(ctx, request.log, shop, item, { ...body, from, to });
       reply.code(201);
@@ -188,10 +209,10 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
   const text = (value: string | null | undefined) => value?.trim() || null;
   const itemSchema = {
     type: 'object',
-    required: ['kind', 'name'],
+    required: ['category', 'name'],
     additionalProperties: false,
     properties: {
-      kind: { enum: KINDS },
+      category: { type: 'string', pattern: '\\S', maxLength: 30 },
       name: { type: 'string', pattern: '\\S', maxLength: 80 },
       about: { type: ['string', 'null'], maxLength: 600 },
       sizes: { type: ['string', 'null'], maxLength: 80 },
@@ -200,6 +221,10 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
       deposit: MONEY,
       visible: { type: 'boolean' },
     },
+  };
+  /** A piece goes in one of its shop's own categories. */
+  const checkCategory = (request: FastifyRequest, category: string) => {
+    if (!categoriesOf(shopById(db, shopOf(request))!).includes(category)) throw new ApiError(400, 'invalid_category');
   };
   const ownItem = (request: FastifyRequest, id: string) => {
     const item = db.get<{ id: string; version: number }>('SELECT id, version FROM items WHERE id = ? AND shop_id = ?', id, shopOf(request));
@@ -221,12 +246,13 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
 
   admin.post<{ Body: ItemBody }>('/admin/api/items', { schema: { body: itemSchema } }, async (request, reply) => {
     const { body } = request;
+    checkCategory(request, body.category);
     // Short, so shared links stay tidy.
     const id = randomBytes(5).toString('hex');
     db.run(
-      `INSERT INTO items (id, shop_id, kind, name, about, sizes, rent, sale, deposit, visible, created_at)
+      `INSERT INTO items (id, shop_id, category, name, about, sizes, rent, sale, deposit, visible, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, shopOf(request), body.kind, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
+      id, shopOf(request), body.category, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
       body.visible === false ? 0 : 1, now(),
     );
     reply.code(201);
@@ -236,9 +262,10 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
   admin.put<{ Params: { id: string }; Body: ItemBody }>('/admin/api/items/:id', { schema: { body: itemSchema } }, async (request) => {
     const { body } = request;
     const item = ownItem(request, request.params.id);
+    checkCategory(request, body.category);
     db.run(
-      `UPDATE items SET kind = ?, name = ?, about = ?, sizes = ?, rent = ?, sale = ?, deposit = ?, visible = ? WHERE id = ?`,
-      body.kind, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
+      `UPDATE items SET category = ?, name = ?, about = ?, sizes = ?, rent = ?, sale = ?, deposit = ?, visible = ? WHERE id = ?`,
+      body.category, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
       body.visible === false ? 0 : 1, item.id,
     );
     return { ok: true };
@@ -322,13 +349,13 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
     };
   });
 
-  admin.put<{ Body: { name: string; whatsapp: string; address: string; email: string; currency: string; rentDays: number } }>(
+  admin.put<{ Body: ShopBody }>(
     '/admin/api/shop',
     {
       schema: {
         body: {
           type: 'object',
-          required: ['name', 'whatsapp', 'address', 'currency', 'rentDays'],
+          required: ['name', 'whatsapp', 'address', 'currency', 'rentDays', 'color', 'font', 'tagline', 'categories', 'modes', 'optionsLabel'],
           additionalProperties: false,
           properties: {
             name: { type: 'string', pattern: '\\S', maxLength: 60 },
@@ -337,18 +364,66 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
             email: { anyOf: [{ type: 'string', format: 'email', maxLength: 120 }, { const: '' }] },
             currency: { type: 'string', maxLength: 3 },
             rentDays: { type: 'integer', minimum: 1, maximum: MAX_RENT_DAYS },
+            color: { type: 'string', pattern: COLOR },
+            font: { enum: FONTS },
+            tagline: { type: 'string', maxLength: 80 },
+            categories: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', pattern: '\\S', maxLength: 30 } },
+            modes: {
+              type: 'object', required: ['rent', 'sell', 'fit'], additionalProperties: false,
+              properties: { rent: { type: 'boolean' }, sell: { type: 'boolean' }, fit: { type: 'boolean' } },
+            },
+            optionsLabel: { type: 'string', pattern: '\\S', maxLength: 30 },
           },
         },
       },
     },
     async (request) => {
       const { body } = request;
+      const id = shopOf(request);
       if (!currencyMap(db).has(body.currency)) throw new ApiError(400, 'invalid_currency');
+      // White writing sits on the shop's color, and the color is used for writing on a light page.
+      if (contrastWithWhite(body.color) < 4.5) throw new ApiError(400, 'color_too_light');
+      if (!body.modes.rent && !body.modes.sell && !body.modes.fit) throw new ApiError(400, 'no_modes');
+      const categories = [...new Set(body.categories.map((name) => name.trim()).filter(Boolean))];
+      // A category still holding pieces cannot disappear, or they would vanish from the website.
+      const used = db.all<{ category: string }>('SELECT DISTINCT category FROM items WHERE shop_id = ?', id);
+      const missing = used.map((row) => row.category).filter((name) => !categories.includes(name));
+      if (missing.length) throw new ApiError(409, 'category_in_use', { categories: missing });
       db.run(
-        'UPDATE shops SET name = ?, whatsapp = ?, address = ?, email = ?, currency = ?, rent_days = ? WHERE id = ?',
-        body.name.trim(), body.whatsapp.trim(), body.address.trim(), (body.email ?? '').trim(), body.currency, body.rentDays, shopOf(request),
+        `UPDATE shops SET name = ?, whatsapp = ?, address = ?, email = ?, currency = ?, rent_days = ?, color = ?, font = ?, tagline = ?,
+         categories = ?, can_rent = ?, can_sell = ?, can_fit = ?, options_label = ? WHERE id = ?`,
+        body.name.trim(), body.whatsapp.trim(), body.address.trim(), (body.email ?? '').trim(), body.currency, body.rentDays,
+        body.color.toLowerCase(), body.font, body.tagline.trim(), JSON.stringify(categories),
+        body.modes.rent ? 1 : 0, body.modes.sell ? 1 : 0, body.modes.fit ? 1 : 0, body.optionsLabel.trim(), id,
       );
       return { ok: true };
     },
   );
+
+  /** The shop's logo, as a PNG the admin panel has already sized down. */
+  admin.post('/admin/api/shop/logo', async (request) => {
+    const shop = shopById(db, shopOf(request))!;
+    const file = await request.file({ limits: { files: 1, fileSize: MAX_LOGO_BYTES } });
+    if (!file) throw new ApiError(400, 'no_logo');
+    const data = await file.toBuffer().catch(() => {
+      throw new ApiError(413, 'logo_too_large');
+    });
+    if (file.file.truncated) throw new ApiError(413, 'logo_too_large');
+    if (!data.subarray(0, 8).equals(PNG)) throw new ApiError(400, 'not_a_png');
+    const folder = join(config.mediaDir, `shop-${shop.id}`);
+    mkdirSync(folder, { recursive: true });
+    // A new name each time, so phones and chat apps never show the old one.
+    const name = `logo-${Date.now().toString(36)}.png`;
+    writeFileSync(join(folder, name), data);
+    if (shop.logo) rmSync(join(folder, shop.logo), { force: true });
+    db.run('UPDATE shops SET logo = ? WHERE id = ?', name, shop.id);
+    return { logo: `/media/shop-${shop.id}/${name}` };
+  });
+
+  admin.delete('/admin/api/shop/logo', async (request) => {
+    const shop = shopById(db, shopOf(request))!;
+    if (shop.logo) rmSync(join(config.mediaDir, `shop-${shop.id}`, shop.logo), { force: true });
+    db.run(`UPDATE shops SET logo = '' WHERE id = ?`, shop.id);
+    return { ok: true };
+  });
 }

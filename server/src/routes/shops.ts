@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { ApiError, type AppContext } from '../context.ts';
 import { now, type Db } from '../db/index.ts';
 import { hashPassword } from '../lib/security.ts';
-import { SLUG, shopById, validSlug, type ShopRow } from '../services/shops.ts';
+import { KINDS, SLUG, shopById, validSlug, type ShopKind, type ShopRow } from '../services/shops.ts';
 
 /** Gives a shop a staff account, or a new password for its existing one (ending their sessions). */
 async function setStaff(db: Db, shopId: string, email: string, password: string) {
@@ -38,7 +38,7 @@ export function shopOwnerRoutes(admin: FastifyInstance, ctx: AppContext) {
     ),
   }));
 
-  admin.post<{ Body: { name: string; slug: string; email: string; password: string; paidUntil?: string | null } }>(
+  admin.post<{ Body: { name: string; slug: string; kind?: ShopKind; email: string; password: string; paidUntil?: string | null } }>(
     '/admin/api/shops',
     {
       schema: {
@@ -46,7 +46,7 @@ export function shopOwnerRoutes(admin: FastifyInstance, ctx: AppContext) {
           type: 'object',
           required: ['name', 'slug', 'email', 'password'],
           additionalProperties: false,
-          properties: { name: { type: 'string', pattern: '\\S', maxLength: 60 }, slug: { type: 'string', pattern: SLUG }, email: EMAIL, password: PASSWORD, paidUntil: PAID },
+          properties: { name: { type: 'string', pattern: '\\S', maxLength: 60 }, slug: { type: 'string', pattern: SLUG }, kind: { enum: Object.keys(KINDS) }, email: EMAIL, password: PASSWORD, paidUntil: PAID },
         },
       },
     },
@@ -57,7 +57,14 @@ export function shopOwnerRoutes(admin: FastifyInstance, ctx: AppContext) {
       if (db.get('SELECT 1 FROM shops WHERE slug = ?', slug)) throw new ApiError(409, 'slug_taken');
       if (db.get('SELECT 1 FROM admins WHERE email = ?', body.email)) throw new ApiError(409, 'email_taken');
       const id = randomBytes(6).toString('hex');
-      db.run('INSERT INTO shops (id, slug, name, paid_until, created_at) VALUES (?, ?, ?, ?, ?)', id, slug, body.name.trim(), body.paidUntil ?? null, now());
+      const kind = body.kind ?? 'rental';
+      const start = KINDS[kind];
+      db.run(
+        `INSERT INTO shops (id, slug, name, kind, categories, can_rent, can_sell, can_fit, options_label, paid_until, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, slug, body.name.trim(), kind, JSON.stringify(start.categories), start.rent ? 1 : 0, start.sell ? 1 : 0, start.fit ? 1 : 0,
+        start.options, body.paidUntil ?? null, now(),
+      );
       try {
         await setStaff(db, id, body.email, body.password);
       } catch (error) {

@@ -1,4 +1,4 @@
--- Rental shops on one platform. Each shop has its own page at /<slug>, its own
+-- Shops on one platform. Each shop has its own page at /<slug>, its own
 -- staff, stock and requests. The platform owner is an admin with no shop.
 CREATE TABLE shops (
   id         TEXT PRIMARY KEY,
@@ -23,7 +23,8 @@ ALTER TABLE admins ADD COLUMN shop_id TEXT REFERENCES shops (id) ON DELETE CASCA
 CREATE TABLE items (
   id         TEXT PRIMARY KEY,
   shop_id    TEXT NOT NULL REFERENCES shops (id) ON DELETE CASCADE,
-  kind       TEXT NOT NULL CHECK (kind IN ('wedding', 'engagement', 'henna', 'evening', 'suit', 'kids')),
+  -- One of the shop's own categories (shops.categories).
+  category   TEXT NOT NULL,
   name       TEXT NOT NULL,
   about      TEXT,
   sizes      TEXT,
@@ -49,6 +50,7 @@ CREATE TABLE reservations (
   from_date  TEXT,
   to_date    TEXT,
   size       TEXT,
+  quantity   INTEGER NOT NULL DEFAULT 1 CHECK (quantity BETWEEN 1 AND 20),
   note       TEXT,
   status     TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'confirmed', 'done', 'cancelled')),
   created_at TEXT NOT NULL

@@ -1,13 +1,37 @@
-import { Film, Images, MessageCircle, Plus, Trash2 } from 'lucide-react';
+import { Film, ImagePlus, Images, MessageCircle, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { api, useResource, type ApiFailure } from '../api';
 import { framesFromPhotos, framesFromVideo } from '../frames';
 import { useI18n } from '../i18n';
 import { Drawer, Field, Loading, PageHead, formatDate } from '../ui';
 
-const KINDS = ['wedding', 'engagement', 'henna', 'evening', 'suit', 'kids'] as const;
 const STATUSES = ['new', 'contacted', 'confirmed', 'done', 'cancelled'] as const;
-type Kind = (typeof KINDS)[number];
+const FONTS = ['ruqaa', 'naskh', 'kufi'] as const;
+const FONT_FAMILY = { ruqaa: "'Aref Ruqaa', serif", naskh: "'Amiri', serif", kufi: "'Reem Kufi', sans-serif" };
+const SWATCHES = ['#2a2320', '#5b2a3c', '#1f4e5f', '#2f5d3a', '#6a3d9a', '#8a3b12', '#1d3557', '#9b2242'];
+
+/** WCAG contrast of white writing on this color. The server refuses less than 4.5. */
+function contrastWithWhite(hex: string) {
+  const channel = (i: number) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const light = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  return 1.05 / (light + 0.05);
+}
+
+/** A logo of at most 512 pixels, as PNG, so it stays small and keeps its clear background. */
+async function smallPng(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('not_a_png');
+  });
+  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return new Promise((done, fail) => canvas.toBlob((blob) => (blob ? done(blob) : fail(new Error('not_a_png'))), 'image/png'));
+}
 
 /** WhatsApp needs the country code. Numbers without one can only be called. */
 function chatLink(phone: string, text: string) {
@@ -88,7 +112,9 @@ export function Reservations({ waiting, onChange }: { waiting: number; onChange:
                 <a href={`/${shop.slug}?item=${row.item_id}`} target="_blank" rel="noopener" title={t('seeOnSite')}>{row.item_name}</a>
                 {row.from_date && <> · <b>{when(row)}</b></>}
               </p>
-              {(row.size || row.note) && <p className="hint">{[row.size && `${t('size')}: ${row.size}`, row.note].filter(Boolean).join(' · ')}</p>}
+              {(row.size || row.note || row.quantity > 1) && <p className="hint">
+                {[row.size && `${shop.optionsLabel}: ${row.size}`, row.quantity > 1 && `× ${row.quantity}`, row.note].filter(Boolean).join(' · ')}
+              </p>}
               <div className="toolbar">
                 <select className="input" aria-label={t('status')} value={row.status} onChange={(e) => setStatus(row.id, e.target.value)}>
                   {STATUSES.map((status) => <option key={status} value={status}>{t(`st_${status}`)}</option>)}
@@ -107,7 +133,7 @@ export function Reservations({ waiting, onChange }: { waiting: number; onChange:
 
 interface Draft {
   id?: string;
-  kind: Kind;
+  category: string;
   name: string;
   about: string;
   sizes: string;
@@ -119,15 +145,15 @@ interface Draft {
   media?: string;
 }
 
-const blank: Draft = { kind: 'wedding', name: '', about: '', sizes: '', rent: '', sale: '', deposit: '', visible: true, frames: 0 };
+const blank = (category: string): Draft => ({ category, name: '', about: '', sizes: '', rent: '', sale: '', deposit: '', visible: true, frames: 0 });
 const toDraft = (item: any): Draft => ({
-  id: item.id, kind: item.kind, name: item.name, about: item.about ?? '', sizes: item.sizes ?? '',
+  id: item.id, category: item.category, name: item.name, about: item.about ?? '', sizes: item.sizes ?? '',
   rent: item.rent ? String(item.rent) : '', sale: item.sale ? String(item.sale) : '', deposit: item.deposit ? String(item.deposit) : '',
   visible: item.visible === 1, frames: item.frames, media: item.media,
 });
 const pictureList = (media: string | undefined, frames: number) => (media ? Array.from({ length: frames }, (_, i) => `${media}${i}.jpg`) : []);
 
-function ItemEditor({ start, currency, onClose, onSaved }: { start: Draft; currency: string; onClose: () => void; onSaved: () => void }) {
+function ItemEditor({ start, shop, onClose, onSaved }: { start: Draft; shop: any; onClose: () => void; onSaved: () => void }) {
   const { t, errorText } = useI18n();
   const [draft, setDraft] = useState(start);
   const [fresh, setFresh] = useState<Blob[] | null>(null);
@@ -166,7 +192,7 @@ function ItemEditor({ start, currency, onClose, onSaved }: { start: Draft; curre
     setProblem(null);
     const amount = (text: string) => (text.trim() ? Math.round(Number(text)) : null);
     const body = {
-      kind: draft.kind, name: draft.name, about: draft.about || null, sizes: draft.sizes || null,
+      category: draft.category, name: draft.name, about: draft.about || null, sizes: draft.sizes || null,
       rent: amount(draft.rent), sale: amount(draft.sale), deposit: amount(draft.deposit), visible: draft.visible,
     };
     try {
@@ -208,13 +234,14 @@ function ItemEditor({ start, currency, onClose, onSaved }: { start: Draft; curre
       <form className="form" onSubmit={save}>
         <Field label={t('name')} wide><input className="input" required maxLength={80} value={draft.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label={t('kind')}>
-          <select className="input" value={draft.kind} onChange={(e) => set({ kind: e.target.value as Kind })}>
-            {KINDS.map((kind) => <option key={kind} value={kind}>{t(`kind_${kind}`)}</option>)}
+          <select className="input" value={draft.category} onChange={(e) => set({ category: e.target.value })}>
+            {/* A piece may sit in a category the shop later renamed; keep it choosable. */}
+            {[...new Set([...shop.categories, draft.category])].map((name: string) => <option key={name} value={name}>{name}</option>)}
           </select>
         </Field>
-        <Field label={t('sizes')} hint={t('sizesHint')}><input className="input" maxLength={80} value={draft.sizes} onChange={(e) => set({ sizes: e.target.value })} /></Field>
-        {(['rent', 'sale', 'deposit'] as const).map((key) => (
-          <Field key={key} label={`${t(key)} (${currency})`} hint={key === 'rent' ? t('priceHint') : undefined}>
+        <Field label={shop.optionsLabel} hint={t('sizesHint')}><input className="input" maxLength={80} value={draft.sizes} onChange={(e) => set({ sizes: e.target.value })} /></Field>
+        {(shop.modes.rent ? ['rent', 'sale', 'deposit'] as const : ['sale'] as const).map((key) => (
+          <Field key={key} label={`${t(key)} (${shop.currency.symbol})`} hint={t('priceHint')}>
             <input className="input" type="number" inputMode="numeric" min="0" step="1" value={draft[key]} onChange={(e) => set({ [key]: e.target.value })} />
           </Field>
         ))}
@@ -256,7 +283,7 @@ export function Items() {
   return (
     <>
       <PageHead title={t('items')} hint={t('itemsHint')}>
-        <button className="btn primary" onClick={() => setOpen(blank)}><Plus size={16} aria-hidden />{t('addItem')}</button>
+        <button className="btn primary" onClick={() => setOpen(blank(shop.categories[0]))}><Plus size={16} aria-hidden />{t('addItem')}</button>
       </PageHead>
       <SiteLink slug={shop.slug} />
       {data.items.length === 0 ? <div className="card empty">{t('noData')}</div> : (
@@ -266,13 +293,13 @@ export function Items() {
               <button className="card" onClick={() => setOpen(toDraft(item))}>
                 {item.frames ? <img src={`${item.media}0.jpg`} alt="" loading="lazy" /> : <span className="blank">{t('noPictures')}</span>}
                 <strong>{item.name}</strong>
-                <span className="hint">{t(`kind_${item.kind}` as 'kind_wedding')}{item.rent ? ` · ${item.rent} ${symbol}` : ''}{item.visible ? '' : ` · ${t('hidden')}`}</span>
+                <span className="hint">{item.category}{(item.rent ?? item.sale) ? ` · ${item.rent ?? item.sale} ${symbol}` : ''}{item.visible ? '' : ` · ${t('hidden')}`}</span>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {open && <ItemEditor start={open} currency={symbol} onClose={() => setOpen(null)} onSaved={reload} />}
+      {open && <ItemEditor start={open} shop={shop} onClose={() => setOpen(null)} onSaved={reload} />}
     </>
   );
 }
@@ -298,16 +325,26 @@ export function Shop() {
   const { data, error, reload } = useResource('/shop');
   const [form, setForm] = useState<any>(null);
   const [state, setState] = useState<string | null>(null);
+  const [logoState, setLogoState] = useState<string | null>(null);
   useEffect(() => {
-    if (data) setForm({ name: data.name, whatsapp: data.whatsapp, address: data.address, email: data.email, currency: data.currency.code, rentDays: data.rentDays });
+    // Filled once: a logo upload reloads the shop, and must not undo unsaved choices.
+    if (data) setForm((old: any) => old ?? {
+      name: data.name, whatsapp: data.whatsapp, address: data.address, email: data.email, currency: data.currency.code, rentDays: data.rentDays,
+      color: data.look.color, font: data.look.font, tagline: data.look.tagline, categories: data.categories.join('\n'), modes: data.modes,
+      optionsLabel: data.optionsLabel,
+    });
   }, [data]);
   if (!data || !form) return <Loading error={error} />;
 
+  const readable = contrastWithWhite(form.color) >= 4.5;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setState(null);
     try {
-      await api('/shop', 'PUT', { ...form, whatsapp: form.whatsapp.replace(/\s/g, ''), rentDays: Number(form.rentDays) });
+      await api('/shop', 'PUT', {
+        ...form, whatsapp: form.whatsapp.replace(/\s/g, ''), rentDays: Number(form.rentDays),
+        categories: form.categories.split('\n').map((line: string) => line.trim()).filter(Boolean),
+      });
       setState('saved');
       await reload();
     } catch (failure) {
@@ -315,6 +352,23 @@ export function Shop() {
     }
   };
   const set = (patch: object) => setForm((old: any) => ({ ...old, ...patch }));
+  const setMode = (mode: string, on: boolean) => set({ modes: { ...form.modes, [mode]: on } });
+  const uploadLogo = async (file: File | undefined) => {
+    if (!file) return;
+    setLogoState(null);
+    try {
+      const body = new FormData();
+      body.append('logo', await smallPng(file), 'logo.png');
+      await api('/shop/logo', 'POST', body);
+      await reload();
+    } catch (failure) {
+      setLogoState((failure as ApiFailure).code ?? (failure as Error).message);
+    }
+  };
+  const removeLogo = async () => {
+    await api('/shop/logo', 'DELETE');
+    await reload();
+  };
 
   return (
     <>
@@ -330,9 +384,53 @@ export function Shop() {
             {data.currencies.map((row: any) => <option key={row.code} value={row.code}>{row.name_ar} ({row.symbol_ar})</option>)}
           </select>
         </Field>
-        <Field label={t('rentDays')}><input className="input" type="number" min="1" max="30" value={form.rentDays} onChange={(e) => set({ rentDays: e.target.value })} /></Field>
+
+        <h3 className="wide">{t('look')}</h3>
+        <div className="wide brand-preview" style={{ background: form.color }}>
+          <div className="brand-name">
+            {data.look.logo && <img src={data.look.logo} alt="" />}
+            <strong style={{ fontFamily: FONT_FAMILY[form.font as 'ruqaa'] }}>{form.name}</strong>
+          </div>
+          {form.tagline && <span>{form.tagline}</span>}
+        </div>
+        <Field label={t('logo')} hint={t('logoHint')} wide>
+          <div className="toolbar">
+            <label className="btn"><ImagePlus size={16} aria-hidden />{t('chooseLogo')}
+              <input type="file" accept="image/png,image/*" hidden onChange={(e) => { void uploadLogo(e.target.files?.[0]); e.target.value = ''; }} />
+            </label>
+            {data.look.logo && <button type="button" className="btn" onClick={removeLogo}>{t('removeLogo')}</button>}
+            {logoState && <span className="error" role="alert">{errorText(logoState)}</span>}
+          </div>
+        </Field>
+        <Field label={t('brandColor')} wide>
+          <div className="swatches">
+            {SWATCHES.map((color) => <button key={color} type="button" aria-label={color} aria-pressed={form.color === color}
+              style={{ background: color }} onClick={() => set({ color })} />)}
+            <input type="color" aria-label={t('brandColor')} value={form.color} onChange={(e) => set({ color: e.target.value })} />
+          </div>
+          {!readable && <span className="error" role="alert">{t('tooLight')}</span>}
+        </Field>
+        <Field label={t('lettering')}>
+          <select className="input" value={form.font} onChange={(e) => set({ font: e.target.value })}>
+            {FONTS.map((font) => <option key={font} value={font}>{t(`font_${font}`)}</option>)}
+          </select>
+        </Field>
+        <Field label={t('tagline')} hint={t('taglineHint')}><input className="input" maxLength={80} value={form.tagline} onChange={(e) => set({ tagline: e.target.value })} /></Field>
+
+        <h3 className="wide">{t('selling')}</h3>
         <div className="wide toolbar">
-          <button className="btn primary">{t('save')}</button>
+          {(['rent', 'sell', 'fit'] as const).map((mode) => (
+            <label key={mode} className="check"><input type="checkbox" checked={form.modes[mode]} onChange={(e) => setMode(mode, e.target.checked)} />{t(`mode_${mode}`)}</label>
+          ))}
+        </div>
+        {form.modes.rent && <Field label={t('rentDays')}><input className="input" type="number" min="1" max="30" value={form.rentDays} onChange={(e) => set({ rentDays: e.target.value })} /></Field>}
+        <Field label={t('optionsLabel')} hint={t('optionsLabelHint')}><input className="input" required maxLength={30} value={form.optionsLabel} onChange={(e) => set({ optionsLabel: e.target.value })} /></Field>
+        <Field label={t('categories')} hint={t('categoriesHint')} wide>
+          <textarea className="input" rows={5} value={form.categories} onChange={(e) => set({ categories: e.target.value })} />
+        </Field>
+
+        <div className="wide toolbar">
+          <button className="btn primary" disabled={!readable}>{t('save')}</button>
           {state && <span role={state === 'saved' ? 'status' : 'alert'} className={state === 'saved' ? '' : 'error'}>{state === 'saved' ? t('saved') : errorText(state)}</span>}
         </div>
       </form>

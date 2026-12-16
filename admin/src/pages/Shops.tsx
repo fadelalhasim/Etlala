@@ -4,6 +4,7 @@ import { api, useResource, type ApiFailure } from '../api';
 import { useI18n } from '../i18n';
 import { Drawer, Field, Loading, PageHead, formatDate } from '../ui';
 
+const KINDS = ['rental', 'clothing', 'kids', 'cosmetics', 'other'] as const;
 const today = () => new Date().toLocaleDateString('en-CA');
 const stateOf = (shop: any) => (!shop.active ? 'shopPaused' : shop.paid_until && shop.paid_until < today() ? 'shopExpired' : 'shopOpen');
 const TONE = { shopOpen: 'good', shopPaused: '', shopExpired: 'bad' } as const;
@@ -12,7 +13,7 @@ function ShopEditor({ shop, onClose, onSaved }: { shop: any | null; onClose: () 
   const { t, errorText } = useI18n();
   const [form, setForm] = useState({
     name: shop?.name ?? '', slug: shop?.slug ?? '', active: shop ? shop.active === 1 : true, paidUntil: shop?.paid_until ?? '',
-    email: shop ? (shop.staff ?? '').split(', ')[0] : '', password: '',
+    email: shop ? (shop.staff ?? '').split(', ')[0] : '', password: '', kind: 'rental',
   });
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -36,7 +37,7 @@ function ShopEditor({ shop, onClose, onSaved }: { shop: any | null; onClose: () 
           return;
         }
       } else {
-        await api('/shops', 'POST', { name: form.name, slug, email: form.email.trim(), password: form.password, paidUntil });
+        await api('/shops', 'POST', { name: form.name, slug, kind: form.kind, email: form.email.trim(), password: form.password, paidUntil });
       }
       onSaved();
       onClose();
@@ -59,6 +60,11 @@ function ShopEditor({ shop, onClose, onSaved }: { shop: any | null; onClose: () 
         <Field label={t('slug')} hint={t('slugHint', { url: `${location.origin}/${slug || 'shop-name'}` })} wide>
           <input className="input" dir="ltr" required maxLength={30} pattern="[a-z0-9-]{3,30}" value={form.slug} onChange={(e) => set({ slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })} />
         </Field>
+        {!shop && <Field label={t('shopKind')} hint={t('shopKindHint')} wide>
+          <select className="input" value={form.kind} onChange={(e) => set({ kind: e.target.value })}>
+            {KINDS.map((kind) => <option key={kind} value={kind}>{t(`sk_${kind}`)}</option>)}
+          </select>
+        </Field>}
         <Field label={t('paidUntil')} hint={t('paidUntilHint')}><input className="input" type="date" value={form.paidUntil} onChange={(e) => set({ paidUntil: e.target.value })} /></Field>
         {shop && <label className="check"><input type="checkbox" checked={form.active} onChange={(e) => set({ active: e.target.checked })} />{t('shopActive')}</label>}
         <Field label={t('staffEmail')} wide><input className="input" dir="ltr" type="email" autoComplete="off" value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>

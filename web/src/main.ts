@@ -1,13 +1,27 @@
 import '@fontsource/aref-ruqaa/arabic-700.css';
+import '@fontsource/amiri/arabic-700.css';
+import '@fontsource/reem-kufi/arabic-700.css';
 import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
 import { COUNTRIES, fullNumber, hereCode } from './countries';
 import { Spin } from './spin';
 
-interface Shop { slug: string; name: string; whatsapp: string; address: string; rentDays: number; open: boolean; currency: { code: string; symbol: string } }
+interface Shop {
+  slug: string;
+  name: string;
+  whatsapp: string;
+  address: string;
+  rentDays: number;
+  open: boolean;
+  currency: { code: string; symbol: string };
+  look: { color: string; font: string; tagline: string; logo: string | null };
+  categories: string[];
+  modes: { rent: boolean; sell: boolean; fit: boolean };
+  optionsLabel: string;
+}
 interface Item {
   id: string;
-  kind: string;
+  category: string;
   name: string;
   about: string | null;
   sizes: string | null;
@@ -20,12 +34,13 @@ interface Item {
 }
 type Ask = 'rent' | 'buy' | 'fitting';
 
-const KINDS: Record<string, string> = { wedding: 'زفاف', engagement: 'خطوبة', henna: 'حنّاء', evening: 'سهرة', suit: 'بدل', kids: 'أطفال' };
+// Nouns, not commands, so the words suit everyone.
 const ASK: Record<Ask, { title: string; button: string }> = {
-  rent: { title: 'حجز للإيجار', button: 'احجزي للإيجار' },
-  buy: { title: 'طلب شراء', button: 'اطلبي للشراء' },
+  rent: { title: 'حجز للإيجار', button: 'حجز للإيجار' },
+  buy: { title: 'طلب شراء', button: 'طلب شراء' },
   fitting: { title: 'موعد قياس', button: 'موعد قياس' },
 };
+const TIP = { turn: 'السحب للتدوير، واللمس للتكبير', zoomed: 'السحب للتنقل، واللمس للرجوع' };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -60,7 +75,7 @@ const base = `/${slug}`;
 /** Shown instead of a shop: the platform's own page, a missing shop or a paused one. */
 function plainPage(title: string, text: string): never {
   document.title = title;
-  $('logo').textContent = title;
+  $('logo-name').textContent = title;
   $('logo').removeAttribute('href');
   $('kinds').hidden = true;
   $('grid').hidden = true;
@@ -69,11 +84,11 @@ function plainPage(title: string, text: string): never {
   throw new Error('no shop');
 }
 
-if (!slug) plainPage('مواقع محلات التأجير', 'موقع لكل محل تأجير فساتين وبدل، يعرض بضاعته من كل الجهات ويستقبل الحجوزات. لزيارة محل افتحي رابطه الخاص.');
-const shop = await getJson<Shop>(`/v1/shops/${encodeURIComponent(slug)}`).catch(() => plainPage('المحل غير موجود', 'تأكدي من الرابط.'));
-if (!shop.open) plainPage(shop.name, 'الموقع متوقف مؤقتًا. تواصلي مع المحل مباشرة.');
+if (!slug) plainPage('مواقع المحلات', 'موقع لكل محل، يعرض بضاعته من كل الجهات ويستقبل الطلبات. لكل محل رابطه الخاص.');
+const shop = await getJson<Shop>(`/v1/shops/${encodeURIComponent(slug)}`).catch(() => plainPage('المحل غير موجود', 'يرجى التأكد من الرابط.'));
+if (!shop.open) plainPage(shop.name, 'الموقع متوقف مؤقتًا. للتواصل مع المحل مباشرة.');
 const { items } = await getJson<{ items: Item[] }>(`/v1/shops/${encodeURIComponent(slug)}/items`);
-let kind = '';
+let category = '';
 let spin: Spin | null = null;
 let shown: Item | null = null;
 /** Opening a piece adds a step to the browser history, so the phone's back button closes it. */
@@ -102,22 +117,23 @@ function notice(text: string) {
 
 // The list ----------------------------------------------------------------------
 function drawList() {
-  const kinds = Object.keys(KINDS).filter((key) => items.some((item) => item.kind === key));
-  $('kinds').hidden = kinds.length < 2;
-  $('kinds').innerHTML = ['', ...kinds].map((key) => `<button type="button" data-kind="${key}" aria-pressed="${key === kind}">${key ? KINDS[key] : 'الكل'}</button>`).join('');
-  const list = items.filter((item) => !kind || item.kind === kind);
+  // The shop's own order first, then any piece left in a category it later dropped.
+  const used = [...new Set([...shop.categories, ...items.map((item) => item.category)])].filter((name) => items.some((item) => item.category === name));
+  $('kinds').hidden = used.length < 2;
+  $('kinds').innerHTML = ['', ...used].map((name) => `<button type="button" data-kind="${escape(name)}" aria-pressed="${name === category}">${name ? escape(name) : 'الكل'}</button>`).join('');
+  const list = items.filter((item) => !category || item.category === category);
   $('empty').hidden = list.length > 0;
   $('grid').innerHTML = list.map((item) => `<li><a class="card" href="${base}?item=${item.id}" data-item="${item.id}">
     <img src="${item.media}0.jpg" alt="" loading="lazy" decoding="async" />
     <strong>${escape(item.name)}</strong>
-    <span>${item.rent ? `إيجار ${money(item.rent)}` : item.sale ? `${money(item.sale)}` : KINDS[item.kind]}</span>
+    <span>${shop.modes.rent && item.rent ? `إيجار ${money(item.rent)}` : item.sale ? money(item.sale) : escape(item.category)}</span>
   </a></li>`).join('');
 }
 
 $('kinds').addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest('button');
   if (!button) return;
-  kind = button.dataset.kind ?? '';
+  category = button.dataset.kind ?? '';
   drawList();
 });
 $('grid').addEventListener('click', (event) => {
@@ -131,6 +147,13 @@ $('grid').addEventListener('click', (event) => {
 const SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4.5M8 8l4-4 4 4M6 12v7.5h12V12" /></svg>';
 const BACK = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7.5 4 6 6-6 6" /></svg>';
 
+/** What a customer can ask the shop for this piece. */
+const offers = (item: Item) => ([
+  shop.modes.rent && item.rent && 'rent',
+  shop.modes.sell && 'buy',
+  shop.modes.fit && 'fitting',
+].filter(Boolean) as Ask[]);
+
 function open(item: Item, byBrowser = false) {
   shown = item;
   if (!byBrowser) {
@@ -138,11 +161,12 @@ function open(item: Item, byBrowser = false) {
     stepped = true;
   }
   document.title = `${item.name} | ${shop.name}`;
-  const asks = (['rent', 'buy', 'fitting'] as Ask[]).filter((ask) => ask === 'fitting' || (ask === 'rent' ? item.rent : item.sale));
+  const asks = offers(item);
+  const renting = shop.modes.rent && !!item.rent;
   const prices = [
-    item.rent && ['الإيجار', money(item.rent)],
-    item.sale && ['البيع', money(item.sale)],
-    item.deposit && ['التأمين', money(item.deposit)],
+    renting && ['الإيجار', money(item.rent!)],
+    item.sale && [renting ? 'البيع' : 'السعر', money(item.sale)],
+    renting && item.deposit && ['التأمين', money(item.deposit)],
   ].filter(Boolean) as string[][];
   const sizes = sizesOf(item);
   const piece = $('piece');
@@ -150,15 +174,15 @@ function open(item: Item, byBrowser = false) {
     <div class="view">
       <button class="back" type="button" data-do="close">${BACK}رجوع</button>
       <div class="stage" id="stage"></div>
-      <p class="tip" id="tip">اسحبي لتدوير القطعة، والمسي للتكبير</p>
+      <p class="tip" id="tip">${TIP.turn}</p>
     </div>
     <div class="info">
-      <p class="kind">${KINDS[item.kind]}</p>
+      <p class="kind">${escape(item.category)}</p>
       <h1 id="piece-name" tabindex="-1">${escape(item.name)}</h1>
       ${prices.length ? `<dl class="prices">${prices.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
-      ${sizes.length ? `<p class="sizes"><span>المقاسات</span>${sizes.map((size) => `<b>${escape(size)}</b>`).join('')}</p>` : ''}
+      ${sizes.length ? `<p class="sizes"><span>${escape(shop.optionsLabel)}</span>${sizes.map((size) => `<b>${escape(size)}</b>`).join('')}</p>` : ''}
       ${item.about ? `<p class="about">${escape(item.about)}</p>` : ''}
-      ${item.held.length ? `<p class="held">محجوزة: ${item.held.map((range) => range.from === range.to ? dayName(range.from) : `${dayName(range.from)} – ${dayName(range.to)}`).join('، ')}</p>` : ''}
+      ${renting && item.held.length ? `<p class="held">محجوزة: ${item.held.map((range) => range.from === range.to ? dayName(range.from) : `${dayName(range.from)} – ${dayName(range.to)}`).join('، ')}</p>` : ''}
       <div class="acts">
         ${asks.map((ask, i) => `<button class="${i === 0 ? 'solid' : 'line'}" type="button" data-ask="${ask}">${ASK[ask].button}</button>`).join('')}
         <button class="round" type="button" data-do="share" aria-label="مشاركة" title="مشاركة">${SHARE}</button>
@@ -170,7 +194,7 @@ function open(item: Item, byBrowser = false) {
   scrollTo({ top: 0 });
   spin?.destroy();
   spin = new Spin($('stage'), item.media, item.frames, `${item.name}، صور من كل الجهات`);
-  spin.onZoom = (zoomed) => ($('tip').textContent = zoomed ? 'اسحبي للتنقل، والمسي للرجوع' : 'اسحبي لتدوير القطعة، والمسي للتكبير');
+  spin.onZoom = (zoomed) => ($('tip').textContent = zoomed ? TIP.zoomed : TIP.turn);
   if (item.frames > 1) setTimeout(() => spin?.hint(), 500);
   else $('tip').hidden = true;
   $('piece-name').focus({ preventScroll: true });
@@ -228,6 +252,7 @@ async function share(item: Item) {
 const CLOSE = '<button class="x" type="button" data-do="close" aria-label="إغلاق"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg></button>';
 let asking: { item: Item; ask: Ask } | null = null;
 
+const TAKEN = 'القطعة محجوزة في بعض هذه الأيام، يرجى اختيار أيام أخرى';
 const overlaps = (item: Item, from: string, to: string) => item.held.some((range) => range.from <= to && range.to >= from);
 
 function openBooking(item: Item, ask: Ask) {
@@ -253,10 +278,11 @@ function openBooking(item: Item, ask: Ask) {
         <input id="phone" name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" />
       </div><span class="error" data-for="phone" hidden></span></div>
     ${dateField}
-    ${sizes.length > 1 ? `<label class="field">المقاس<select name="size"><option value="">لم أحدد بعد</option>${sizes.map((size) => `<option>${escape(size)}</option>`).join('')}</select></label>` : ''}
+    ${sizes.length > 1 ? `<label class="field">${escape(shop.optionsLabel)}<select name="size"><option value="">غير محدد بعد</option>${sizes.map((size) => `<option>${escape(size)}</option>`).join('')}</select></label>` : ''}
+    ${ask === 'buy' ? `<label class="field">الكمية<input name="quantity" type="number" inputmode="numeric" min="1" max="20" value="1" /></label>` : ''}
     <p class="error" role="alert" data-for="form" hidden></p>
     <button class="solid">إرسال</button>
-    <p class="fine">يصل طلبك إلى المحل ويتواصلون معك لتأكيده. لا يُدفع شيء الآن.</p>
+    <p class="fine">يصل الطلب إلى المحل، ويتواصل المحل لتأكيده. لا دفع الآن.</p>
   </form>`;
   dialog.showModal();
   dialog.querySelector<HTMLInputElement>('[name=name]')!.focus();
@@ -302,13 +328,13 @@ booking.addEventListener('submit', async (event) => {
   if (ask === 'rent') {
     const from = value('from');
     const to = value('to');
-    if (!from || !to) badDates = 'اختاري يوم الاستلام ويوم الإرجاع';
+    if (!from || !to) badDates = 'يوم الاستلام ويوم الإرجاع مطلوبان';
     else if (to < from) badDates = 'يوم الإرجاع قبل يوم الاستلام';
-    else if (overlaps(item, from, to)) badDates = 'القطعة محجوزة في بعض هذه الأيام، اختاري أيامًا أخرى';
+    else if (overlaps(item, from, to)) badDates = TAKEN;
     show('from', badDates);
   }
-  show('name', badName ? 'اكتبي الاسم' : null);
-  show('phone', badPhone ? 'تأكدي من رقم الهاتف' : null);
+  show('name', badName ? 'الاسم مطلوب' : null);
+  show('phone', badPhone ? 'رقم الهاتف غير صحيح' : null);
   show('form', null);
   if (badName || badPhone || badDates) return (form.elements.namedItem(badName ? 'name' : badPhone ? 'phone' : 'from') as HTMLElement).focus();
 
@@ -322,28 +348,36 @@ booking.addEventListener('submit', async (event) => {
       body: JSON.stringify({
         itemId: item.id, kind: ask, name: value('name'), phone,
         from: value('from') || undefined, to: ask === 'rent' ? value('to') : undefined, size: value('size') || undefined,
+        quantity: ask === 'buy' ? Math.min(20, Math.max(1, Math.round(Number(LATIN(value('quantity'))) || 1))) : undefined,
       }),
     });
     if (!response.ok) throw response.status;
     memory.write('code', value('code'));
     const when = ask === 'rent' ? ` من ${dayName(value('from'))} إلى ${dayName(value('to'))}` : '';
     const chat = chatTo(`مرحبًا، أرسلت طلب ${ASK[ask].title} لـ«${item.name}»${when}. الاسم: ${value('name')}`);
-    booking.innerHTML = `<div class="sheet"><header><h2 tabindex="-1">وصل طلبك</h2>${CLOSE}</header>
-      <p>سيتواصل معك المحل قريبًا لتأكيده.</p>
-      ${chat ? `<a class="solid" href="${chat}" target="_blank" rel="noopener">تابعي على واتساب</a>` : ''}
+    booking.innerHTML = `<div class="sheet"><header><h2 tabindex="-1">وصل الطلب</h2>${CLOSE}</header>
+      <p>سيتواصل المحل قريبًا لتأكيده.</p>
+      ${chat ? `<a class="solid" href="${chat}" target="_blank" rel="noopener">المتابعة على واتساب</a>` : ''}
       <button class="line" type="button" data-do="close">إغلاق</button></div>`;
     booking.querySelector('h2')!.focus();
   } catch (status) {
-    show('form', status === 409 ? 'القطعة محجوزة في بعض هذه الأيام، اختاري أيامًا أخرى'
-      : status === 429 ? 'محاولات كثيرة، حاولي بعد دقيقة' : 'تعذر الإرسال، حاولي مرة أخرى');
+    show('form', status === 409 ? TAKEN : status === 429 ? 'محاولات كثيرة، يرجى المحاولة بعد دقيقة' : 'تعذر الإرسال، يرجى المحاولة مرة أخرى');
     button.disabled = false;
     button.textContent = 'إرسال';
   }
 });
 
 // Start -------------------------------------------------------------------------
-$('logo').textContent = shop.name;
+if (shop.look.logo) {
+  const picture = new Image();
+  picture.src = shop.look.logo;
+  picture.alt = '';
+  $('logo-name').before(picture);
+}
+$('logo-name').textContent = shop.name;
 $<HTMLAnchorElement>('logo').href = base;
+$('tagline').textContent = shop.look.tagline;
+$('tagline').hidden = !shop.look.tagline;
 document.title = shop.name;
 const chat = chatTo('مرحبًا، عندي سؤال');
 $('chat').hidden = !chat;
