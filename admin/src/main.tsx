@@ -1,5 +1,5 @@
 import {
-  CalendarDays, CreditCard, Globe, LayoutDashboard, LogOut, Shirt, Store, Tags, Upload, Users,
+  CalendarCheck, CalendarDays, CreditCard, Globe, LayoutDashboard, LogOut, Shirt, Sparkles, Store, Tags, Upload, Users,
 } from 'lucide-react';
 import { StrictMode, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,12 +7,13 @@ import { api, setSignedOutHandler, type ApiFailure } from './api';
 import { I18nProvider, useI18n } from './i18n';
 import { Customers, Payments, Pricing } from './pages/Business';
 import { Import, Occasions, Stores } from './pages/Catalog';
+import { Fittings, Gowns } from './pages/Gowns';
 import { Overview } from './pages/Overview';
 import { Products } from './pages/Products';
 import './styles.css';
 
 const PAGES = [
-  ['overview', LayoutDashboard], ['products', Shirt], ['import', Upload], ['stores', Store], ['occasions', CalendarDays],
+  ['overview', LayoutDashboard], ['fittings', CalendarCheck], ['gowns', Sparkles], ['products', Shirt], ['import', Upload], ['stores', Store], ['occasions', CalendarDays],
   ['pricing', Tags], ['customers', Users], ['payments', CreditCard],
 ] as const;
 
@@ -92,6 +93,8 @@ function App() {
       <main className="main">
         {page === 'overview' && <Overview go={go} />}
         {page === 'products' && <Products key={productStatus ?? ''} initialStatus={productStatus} />}
+        {page === 'fittings' && <Fittings />}
+        {page === 'gowns' && <Gowns />}
         {page === 'import' && <Import />}
         {page === 'stores' && <Stores />}
         {page === 'occasions' && <Occasions />}

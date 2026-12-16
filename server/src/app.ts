@@ -11,9 +11,11 @@ import { ApiError, type AppContext } from './context.ts';
 import { accountRoutes } from './routes/account.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { catalogRoutes } from './routes/catalog.ts';
+import { gownRoutes } from './routes/gowns.ts';
 import { paymentRoutes } from './routes/payments.ts';
 
 const ADMIN_DIST = join(import.meta.dirname, '..', '..', 'admin', 'dist');
+const WEB_DIST = join(import.meta.dirname, '..', '..', 'web', 'dist');
 
 export async function buildApp(ctx: AppContext) {
   const app = Fastify({
@@ -64,6 +66,7 @@ export async function buildApp(ctx: AppContext) {
   accountRoutes(app, ctx);
   catalogRoutes(app, ctx);
   paymentRoutes(app, ctx);
+  gownRoutes(app, ctx);
   adminRoutes(app, ctx);
 
   // The admin panel is a static build. Unknown /admin paths load the app shell.
@@ -71,6 +74,10 @@ export async function buildApp(ctx: AppContext) {
   if (hasAdminBuild) {
     await app.register(fastifyStatic, { root: ADMIN_DIST, prefix: '/admin/', wildcard: false });
     app.get('/admin', (_request, reply) => reply.redirect('/admin/', 302));
+  }
+  // The 3D website lives at the root of the same server.
+  if (existsSync(join(WEB_DIST, 'index.html'))) {
+    await app.register(fastifyStatic, { root: WEB_DIST, prefix: '/', wildcard: false, decorateReply: !hasAdminBuild });
   }
   app.setNotFoundHandler((request, reply) => {
     if (hasAdminBuild && request.method === 'GET' && request.url.startsWith('/admin/') && !request.url.startsWith('/admin/api/')) {

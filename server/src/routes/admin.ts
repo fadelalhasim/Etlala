@@ -9,6 +9,7 @@ import { currencyMap, fromMinor, toMinor } from '../lib/money.ts';
 import { DUMMY_HASH, isWebUrl, signToken, verifyPassword, verifyToken } from '../lib/security.ts';
 import { addCredits } from '../services/credits.ts';
 import { importProducts, syncStoreFeed } from '../services/importer.ts';
+import { gownAdminRoutes } from './gowns.ts';
 
 const COOKIE = 'admin_session';
 const PAGE_SIZE = 50;
@@ -98,6 +99,7 @@ export function adminRoutes(app: FastifyInstance, ctx: AppContext) {
   // Everything below needs a signed-in admin.
   app.register(async (admin) => {
     admin.addHook('preHandler', guard);
+    gownAdminRoutes(admin, ctx);
 
     admin.get('/admin/api/me', async (request) =>
       db.get('SELECT email FROM admins WHERE id = ?', request.adminId),

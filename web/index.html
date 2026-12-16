@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>إطلالة: فساتين أفراح وسهرة ثلاثية الأبعاد</title>
+    <meta name="description" content="فساتين زفاف وخطوبة وحنّاء وسهرة بمجسّمات تدور بين يديك. اختاري اللون والقماش واحجزي موعد قياس." />
+    <meta name="theme-color" content="#b4c8ae" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  </head>
+  <body data-view="browse">
+    <div class="name" aria-hidden="true"><h1 id="name"></h1></div>
+    <canvas id="stage" tabindex="-1" aria-hidden="true"></canvas>
+
+    <header class="bar">
+      <a class="logo" href="#" data-t="brand"></a>
+      <nav class="tabs" id="tabs" data-label="collections"></nav>
+      <div class="tools">
+        <button id="picks-open" type="button"></button>
+        <button id="lang" type="button" data-t="switchLang"></button>
+      </div>
+    </header>
+
+    <main>
+      <section class="about" aria-live="polite">
+        <h2 class="sr" id="about-name"></h2>
+        <p id="line"></p>
+        <button class="solid" id="open" type="button" data-t="open"></button>
+      </section>
+      <div class="browse">
+        <span data-t="browseHint"></span>
+        <button class="round" id="prev" type="button" data-label="previous"><svg class="flip" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" /></svg></button>
+        <button class="round" id="next" type="button" data-label="next"><svg class="flip" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7.5 4 6 6-6 6" /></svg></button>
+      </div>
+      <section class="tailor" id="tailor" hidden></section>
+      <div class="spin" id="spin" hidden>
+        <span data-t="spinHint"></span>
+        <button class="solid" id="twirl" type="button" data-t="twirl" style="color: var(--ink); border: 1.5px solid var(--ink)"></button>
+      </div>
+    </main>
+
+    <dialog id="booking"></dialog>
+    <dialog id="picks"></dialog>
+    <div class="curtain" id="curtain"><p data-t="loading"></p></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

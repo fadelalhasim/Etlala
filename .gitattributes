@@ -1,0 +1,2 @@
+# 3D models are packed bytes. Line-ending conversion would corrupt them.
+*.gown binary

@@ -1,0 +1,352 @@
+import '@fontsource/aref-ruqaa/arabic-700.css';
+import '@fontsource/aref-ruqaa/latin-700.css';
+import '@fontsource-variable/readex-pro/wght.css';
+import './style.css';
+import { COLLECTIONS, FABRICS, GOWNS, TEXT, type Bi, type FabricId, type Gown, type Lang, type TextKey } from './data';
+import { Stage } from './stage';
+
+interface Look { color: number; fabric: FabricId; veil: boolean }
+interface Pick extends Look { id: string }
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** Storage can be blocked in private windows. The site works without it. */
+const memory = {
+  read<T>(key: string, fallback: T): T {
+    try {
+      return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+    } catch {
+      return fallback;
+    }
+  },
+  write(key: string, value: unknown) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch { /* Not saved, nothing else changes. */ }
+  },
+};
+
+const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+let lang: Lang = memory.read<string>('lang', 'ar') === 'en' ? 'en' : 'ar';
+const t = (key: TextKey) => TEXT[lang][key];
+const say = (text: Bi) => text[lang];
+
+/** Prices and hidden gowns come from the admin panel. Without the server, every gown shows unpriced. */
+async function availableGowns(): Promise<Gown[]> {
+  try {
+    const response = await fetch('/v1/gowns', { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return GOWNS;
+    const { gowns } = (await response.json()) as { gowns: { id: string; name: Bi; price: Gown['price'] }[] };
+    const merged = gowns.flatMap((row) => {
+      const gown = GOWNS.find((candidate) => candidate.id === row.id);
+      return gown ? [{ ...gown, name: row.name, price: row.price }] : [];
+    });
+    return merged.length ? merged : GOWNS;
+  } catch {
+    return GOWNS;
+  }
+}
+
+const gowns = await availableGowns();
+const looks = new Map<string, Look>(gowns.map((gown) => [gown.id, { color: 0, fabric: gown.fabric, veil: false }]));
+let picks = memory.read<Pick[]>('picks', []).filter((pick) => looks.has(pick.id));
+const linked = gowns.findIndex((gown) => gown.id === location.hash.slice(1));
+let index = Math.max(0, linked);
+let opened = false;
+let stage: Stage | null = null;
+
+const current = () => gowns[index];
+const lookOf = (gown: Gown) => looks.get(gown.id)!;
+const describe = (gown: Gown, look: Look) =>
+  [say(gown.colors[look.color].name), say(FABRICS.find((f) => f.id === look.fabric)!.name), look.veil ? t('veilOn') : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
+
+function notice(text: string) {
+  document.querySelector('.notice')?.remove();
+  const box = document.createElement('p');
+  box.className = 'notice';
+  box.setAttribute('role', 'alert');
+  box.textContent = text;
+  document.body.append(box);
+  setTimeout(() => box.remove(), 6000);
+}
+
+// Browsing ---------------------------------------------------------------------
+function drawFocus() {
+  const gown = current();
+  $('name').textContent = say(gown.name);
+  $('about-name').textContent = say(gown.name);
+  $('line').textContent = say(gown.line);
+  $<HTMLButtonElement>('prev').disabled = index === 0;
+  $<HTMLButtonElement>('next').disabled = index === gowns.length - 1;
+  for (const tab of $('tabs').children) tab.setAttribute('aria-current', String((tab as HTMLElement).dataset.id === gown.collection));
+}
+
+function drawText() {
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.title = t('title');
+  document.querySelectorAll<HTMLElement>('[data-t]').forEach((element) => (element.textContent = t(element.dataset.t as TextKey)));
+  document.querySelectorAll<HTMLElement>('[data-label]').forEach((element) => element.setAttribute('aria-label', t(element.dataset.label as TextKey)));
+  $('lang').lang = lang === 'ar' ? 'en' : 'ar';
+  $('tabs').innerHTML = COLLECTIONS.filter((item) => gowns.some((gown) => gown.collection === item.id))
+    .map((item) => `<button type="button" data-id="${item.id}">${say(item.name)}</button>`).join('');
+  drawPicksCount();
+  drawFocus();
+  if (opened) drawTailor();
+  stage?.setDirection(lang === 'ar');
+}
+
+const drawPicksCount = () => ($('picks-open').textContent = picks.length ? `${t('saved')} (${picks.length})` : t('saved'));
+
+function go(next: number) {
+  const target = Math.max(0, Math.min(gowns.length - 1, next));
+  if (stage) stage.go(target);
+  else {
+    index = target;
+    drawFocus();
+  }
+}
+
+// Opened gown ------------------------------------------------------------------
+function drawTailor() {
+  const gown = current();
+  const look = lookOf(gown);
+  const isPick = picks.some((pick) => pick.id === gown.id && pick.color === look.color && pick.fabric === look.fabric && pick.veil === look.veil);
+  const price = gown.price
+    ? `${gown.price.amount.toLocaleString('en-US')} ${escape(say(gown.price.symbol))}`
+    : t('priceLater');
+  $('tailor').innerHTML = `
+    <div class="head">
+      <button class="quiet" type="button" data-do="close">${t('back')}</button>
+      <h2 tabindex="-1">${escape(say(gown.name))}</h2>
+    </div>
+    <p class="line">${say(gown.line)}</p>
+    <fieldset role="radiogroup" aria-label="${t('color')}"><legend>${t('color')}</legend>
+      <div class="swatches">
+        ${gown.colors.map((swatch, i) => `<button type="button" class="swatch" role="radio" aria-checked="${i === look.color}" aria-label="${say(swatch.name)}" style="--c:${swatch.hex}" data-color="${i}"></button>`).join('')}
+        <output>${say(gown.colors[look.color].name)}</output>
+      </div>
+    </fieldset>
+    <div class="two">
+      <fieldset role="radiogroup" aria-label="${t('fabric')}"><legend>${t('fabric')}</legend>
+        <div class="choice">${FABRICS.map((fabric) => `<button type="button" role="radio" aria-checked="${fabric.id === look.fabric}" data-fabric="${fabric.id}">${say(fabric.name)}</button>`).join('')}</div>
+      </fieldset>
+      ${gown.veil ? `<fieldset role="radiogroup" aria-label="${t('veil')}"><legend>${t('veil')}</legend>
+        <div class="choice">
+          <button type="button" role="radio" aria-checked="${look.veil}" data-veil="1">${t('veilOn')}</button>
+          <button type="button" role="radio" aria-checked="${!look.veil}" data-veil="0">${t('veilOff')}</button>
+        </div>
+      </fieldset>` : ''}
+    </div>
+    <dl><dt>${t('price')}</dt><dd>${price}</dd></dl>
+    <div class="acts">
+      <button class="solid" type="button" data-do="book">${t('book')}</button>
+      <button class="quiet" type="button" data-do="pick">${isPick ? t('unsave') : t('save')}</button>
+    </div>`;
+}
+
+function dress() {
+  const gown = current();
+  const look = lookOf(gown);
+  stage?.dress(gown.colors[look.color].hex, look.fabric, look.veil).catch(() => notice(t('loadError')));
+}
+
+function setOpen(next: boolean) {
+  opened = next;
+  document.body.dataset.view = next ? 'open' : 'browse';
+  $('tailor').hidden = !next;
+  $('spin').hidden = !next || !stage;
+  stage?.setOpen(next);
+  history.replaceState(null, '', next ? `#${current().id}` : location.pathname);
+  if (next) {
+    drawTailor();
+    $('tailor').querySelector('h2')!.focus({ preventScroll: true });
+  } else {
+    $('open').focus({ preventScroll: true });
+  }
+}
+
+$('tailor').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (!button) return;
+  const { color, fabric, veil, do: action } = button.dataset;
+  const look = lookOf(current());
+  if (action === 'close') return setOpen(false);
+  if (action === 'book') return openBooking();
+  if (action === 'pick') togglePick();
+  if (color) look.color = Number(color);
+  if (fabric) look.fabric = fabric as FabricId;
+  if (veil) look.veil = veil === '1';
+  const again = color ? `[data-color="${color}"]` : fabric ? `[data-fabric="${fabric}"]` : veil ? `[data-veil="${veil}"]` : '[data-do="pick"]';
+  drawTailor();
+  $('tailor').querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
+  if (!action) dress();
+});
+
+// Saved picks ------------------------------------------------------------------
+function togglePick() {
+  const gown = current();
+  const look = lookOf(gown);
+  const same = (pick: Pick) => pick.id === gown.id && pick.color === look.color && pick.fabric === look.fabric && pick.veil === look.veil;
+  picks = picks.some(same) ? picks.filter((pick) => !same(pick)) : [...picks, { id: gown.id, ...look }];
+  memory.write('picks', picks);
+  drawPicksCount();
+}
+
+const CLOSE = () => `<button class="x" type="button" data-do="close" aria-label="${t('close')}"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg></button>`;
+
+function drawPicks() {
+  $('picks').innerHTML = `<div class="sheet"><header><h2>${t('saved')}</h2>${CLOSE()}</header>
+    ${picks.length === 0 ? `<p>${t('savedEmpty')}</p>` : `<ul class="picks">${picks.map((pick, i) => {
+      const gown = gowns.find((candidate) => candidate.id === pick.id)!;
+      return `<li><button class="open" type="button" data-pick="${i}"><span class="dot" style="--c:${gown.colors[pick.color].hex}"></span><span><strong>${escape(say(gown.name))}</strong>${describe(gown, pick)}</span></button>
+        <button class="quiet" type="button" data-remove="${i}" aria-label="${t('remove')} ${escape(say(gown.name))}">${t('remove')}</button></li>`;
+    }).join('')}</ul>`}</div>`;
+}
+
+$('picks-open').addEventListener('click', () => {
+  drawPicks();
+  $<HTMLDialogElement>('picks').showModal();
+});
+$('picks').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (event.target === $('picks') || button?.dataset.do === 'close') return $<HTMLDialogElement>('picks').close();
+  if (button?.dataset.remove) {
+    picks.splice(Number(button.dataset.remove), 1);
+    memory.write('picks', picks);
+    drawPicksCount();
+    drawPicks();
+    if (opened) drawTailor();
+  }
+  if (button?.dataset.pick) {
+    const { id, ...look } = picks[Number(button.dataset.pick)];
+    looks.set(id, look);
+    index = gowns.findIndex((gown) => gown.id === id);
+    stage?.go(index);
+    drawFocus();
+    $<HTMLDialogElement>('picks').close();
+    setOpen(true);
+    dress();
+  }
+});
+
+// Booking ------------------------------------------------------------------------
+function openBooking() {
+  const gown = current();
+  const details = describe(gown, lookOf(gown));
+  const dialog = $<HTMLDialogElement>('booking');
+  const today = new Date().toLocaleDateString('en-CA');
+  dialog.innerHTML = `<form class="sheet" novalidate>
+    <header><h2>${t('bookTitle')}</h2>${CLOSE()}</header>
+    <p>${escape(t('bookFor').replace('{gown}', say(gown.name)).replace('{details}', details))}</p>
+    <label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" /><span class="error" data-for="name" hidden></span></label>
+    <label class="field">${t('phone')}<input name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" /><span class="error" data-for="phone" hidden></span></label>
+    <label class="field"><span>${t('date')} <small>(${t('optional')})</small></span><input name="date" type="date" min="${today}" /></label>
+    <label class="field"><span>${t('note')} <small>(${t('optional')})</small></span><textarea name="note" maxlength="500"></textarea></label>
+    <p class="error" role="alert" data-for="form" hidden></p>
+    <button class="solid">${t('send')}</button>
+    <p class="fine">${t('privacy')}</p>
+  </form>`;
+  dialog.showModal();
+  dialog.querySelector<HTMLInputElement>('[name=name]')!.focus();
+}
+
+const LATIN = (text: string) => text.replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
+
+$('booking').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (event.target === $('booking') || button?.dataset.do === 'close') $<HTMLDialogElement>('booking').close();
+});
+$('booking').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.target as HTMLFormElement;
+  const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement).value.trim();
+  const phone = LATIN(value('phone'));
+  const show = (name: string, text: string | null) => {
+    const box = form.querySelector<HTMLElement>(`[data-for=${name}]`)!;
+    box.hidden = !text;
+    box.textContent = text;
+    (form.elements.namedItem(name) as HTMLElement | null)?.setAttribute('aria-invalid', String(!!text));
+  };
+  const badName = !value('name');
+  const badPhone = !/^\+?[0-9 ()-]{7,20}$/.test(phone) || phone.replace(/\D/g, '').length < 7;
+  show('name', badName ? t('nameError') : null);
+  show('phone', badPhone ? t('phoneError') : null);
+  show('form', null);
+  if (badName || badPhone) return (form.elements.namedItem(badName ? 'name' : 'phone') as HTMLElement).focus();
+
+  const gown = current();
+  const look = lookOf(gown);
+  const button = form.querySelector<HTMLButtonElement>('.solid')!;
+  button.disabled = true;
+  button.textContent = t('sending');
+  try {
+    const response = await fetch('/v1/fittings', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        gownId: gown.id, name: value('name'), phone, eventDate: value('date') || undefined, note: value('note') || undefined, veil: look.veil,
+        // Staff read these in the admin panel, which is Arabic first.
+        color: gown.colors[look.color].name.ar, fabric: FABRICS.find((f) => f.id === look.fabric)!.name.ar,
+      }),
+    });
+    if (!response.ok) throw response.status;
+    $('booking').innerHTML = `<div class="sheet"><header><h2 tabindex="-1">${t('sent')}</h2>${CLOSE()}</header><p>${t('sentBody')}</p><button class="solid" type="button" data-do="close">${t('close')}</button></div>`;
+    $('booking').querySelector('h2')!.focus();
+  } catch (status) {
+    show('form', status === 429 ? t('rateError') : t('sendError'));
+    button.disabled = false;
+    button.textContent = t('send');
+  }
+});
+
+// Page controls ------------------------------------------------------------------
+$('tabs').addEventListener('click', (event) => {
+  const id = (event.target as HTMLElement).closest('button')?.dataset.id;
+  if (!id) return;
+  if (opened) setOpen(false);
+  go(gowns.findIndex((gown) => gown.collection === id));
+});
+document.querySelector('.logo')!.addEventListener('click', (event) => {
+  event.preventDefault();
+  if (opened) setOpen(false);
+  go(0);
+});
+$('prev').addEventListener('click', () => go((stage?.index ?? index) - 1));
+$('next').addEventListener('click', () => go((stage?.index ?? index) + 1));
+$('open').addEventListener('click', () => setOpen(true));
+$('twirl').addEventListener('click', () => stage?.twirl());
+$('lang').addEventListener('click', () => {
+  lang = lang === 'ar' ? 'en' : 'ar';
+  memory.write('lang', lang);
+  drawText();
+});
+window.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]')) return;
+  if (event.key === 'Escape' && opened) return setOpen(false);
+  if (opened || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  const forward = (event.key === 'ArrowRight') === (lang === 'en');
+  go((stage?.index ?? index) + (forward ? 1 : -1));
+});
+
+drawText();
+try {
+  stage = new Stage($<HTMLCanvasElement>('stage'), gowns, {
+    focus: (next) => {
+      index = next;
+      drawFocus();
+    },
+    open: () => setOpen(true),
+    failed: (gown) => gown.id === current().id && notice(t('loadError')),
+  });
+  stage.setDirection(lang === 'ar');
+  stage.go(index, true);
+  await Promise.all([stage.loadAll(index), document.fonts.load('700 100px "Aref Ruqaa"', 'إطلالة')]).catch(() => {});
+} catch (error) {
+  console.error(error);
+  stage = null;
+  notice(t('noWebgl'));
+}
+$('curtain').classList.add('gone');
+if (linked >= 0) setOpen(true);
