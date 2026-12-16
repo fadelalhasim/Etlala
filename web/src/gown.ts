@@ -1,14 +1,16 @@
 import {
-  BufferAttribute, BufferGeometry, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshDepthMaterial,
-  MeshPhysicalMaterial, MeshStandardMaterial, RGBADepthPacking, TorusGeometry, Vector2, type Material, type Texture,
+  BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, Mesh, MeshDepthMaterial,
+  MeshPhysicalMaterial, MeshStandardMaterial, RGBADepthPacking, SRGBColorSpace, TorusGeometry, Vector2, type Material, type Texture,
 } from 'three';
+import { SIZE, drawCity } from './cloth';
 import type { FabricId, Gown } from './data';
+import { CITIES } from './heritage';
 import { laceTexture, tatreezTexture } from './textures';
 
 const BASE = `${import.meta.env.BASE_URL}models/`;
 const WAIST = 1.075;
 
-interface Piece { name: string; rows: number; cols: number; closed: boolean; at: number; low: number[]; span: number[] }
+interface Piece { name: string; rows: number; cols: number; closed: boolean; at: number; low: number[]; span: number[]; flatAt?: number; down?: number[] }
 type Manifest = Record<string, Piece[]>;
 
 let manifest: Promise<Manifest> | undefined;
@@ -78,7 +80,65 @@ function pieceGeometry(buffer: ArrayBuffer, piece: Piece) {
   geometry.setAttribute('color', new BufferAttribute(color, 3));
   geometry.setAttribute('uv', new BufferAttribute(uv, 2));
   geometry.setIndex(new BufferAttribute(index, 1));
+  if (piece.flatAt !== undefined && piece.down) {
+    const flatIn = new Uint16Array(buffer, piece.flatAt, rows * cols);
+    const flat = new Float32Array(rows * across);
+    for (let r = 0; r < rows; r++) for (let k = 0; k < across; k++) flat[r * across + k] = flatIn[r * cols + source(k)] / 65535;
+    geometry.userData = { rows, across, closed, flat, down: piece.down };
+  }
   return geometry;
+}
+
+/**
+ * Splits a garment into its front and back cloth. Texture coordinates are real
+ * distances on the uncut cloth, so a straight stripe stays straight in the weave.
+ */
+function cutPanels(whole: BufferGeometry) {
+  const { rows, across, closed, flat, down } = whole.userData as { rows: number; across: number; closed: boolean; flat: Float32Array; down: number[] };
+  const cols = closed ? across - 1 : across;
+  const quarter = cols / 4;
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  // In a closed dress the front is in the middle. In an open coat it is the two ends.
+  const panels: { side: 'front' | 'back'; columns: number[]; sign: (k: number) => number }[] = closed
+    ? [
+        { side: 'front', columns: range(quarter, quarter * 3), sign: (k) => (k < quarter * 2 ? -1 : 1) },
+        { side: 'back', columns: range(-quarter, quarter), sign: (k) => (k < 0 ? 1 : -1) },
+      ]
+    : [
+        { side: 'front', columns: range(0, quarter), sign: () => 1 },
+        { side: 'front', columns: range(cols - 1 - quarter, cols - 1), sign: () => 1 },
+        { side: 'back', columns: range(quarter, cols - 1 - quarter), sign: (k) => (k < cols / 2 ? 1 : -1) },
+      ];
+  const size = SIZE / 100;
+  return panels.map(({ side, columns, sign }) => {
+    const n = columns.length;
+    const geometry = new BufferGeometry();
+    for (const name of ['position', 'normal', 'color']) {
+      const from = whole.getAttribute(name).array as Float32Array;
+      const out = new Float32Array(rows * n * 3);
+      for (let r = 0; r < rows; r++) columns.forEach((k, c) => {
+        const at = (r * across + ((k + cols) % cols)) * 3;
+        out.set(from.subarray(at, at + 3), (r * n + c) * 3);
+      });
+      geometry.setAttribute(name, new BufferAttribute(out, 3));
+    }
+    const uv = new Float32Array(rows * n * 2);
+    for (let r = 0; r < rows; r++) columns.forEach((k, c) => {
+      const distance = flat[r * across + ((k + cols) % cols)] * sign(k);
+      uv[(r * n + c) * 2] = 0.5 + distance / size;
+      uv[(r * n + c) * 2 + 1] = 1 - down[r] / size;
+    });
+    geometry.setAttribute('uv', new BufferAttribute(uv, 2));
+    const index = new Uint16Array((rows - 1) * (n - 1) * 6);
+    let i = 0;
+    for (let r = 0; r < rows - 1; r++) for (let c = 0; c < n - 1; c++) {
+      const a = r * n + c;
+      index.set([a, a + n, a + n + 1, a, a + n + 1, a + 1], i);
+      i += 6;
+    }
+    geometry.setIndex(new BufferAttribute(index, 1));
+    return { side, geometry };
+  });
 }
 
 async function loadPieces(id: string) {
@@ -143,11 +203,17 @@ function applyFabric(material: MeshPhysicalMaterial, fabric: FabricId, hex: stri
 
 const brass = new MeshStandardMaterial({ color: '#C2A878', metalness: 1, roughness: 0.34 });
 const linen = new MeshStandardMaterial({ color: '#D8C7AE', roughness: 0.95, vertexColors: true });
+/** Cuts are shared: most cities wear the same garment with different work on it. */
+const cuts = new Map<string, Promise<Map<string, BufferGeometry>>>();
+const loadCut = (id: string) => {
+  if (!cuts.has(id)) cuts.set(id, loadPieces(id).catch((error) => { cuts.delete(id); throw error; }));
+  return cuts.get(id)!;
+};
 let formPieces: Promise<Map<string, BufferGeometry>> | undefined;
 let veilPieces: Promise<Map<string, BufferGeometry>> | undefined;
 
 /** The neck hoop, plus the pole and foot when the hem leaves them in view. */
-function stand(pole: boolean) {
+function stand(pole: boolean, hoopToo = true) {
   const group = new Group();
   const part = (geometry: BufferGeometry, y: number) => {
     const mesh = new Mesh(geometry, brass);
@@ -160,6 +226,7 @@ function stand(pole: boolean) {
     part(new CylinderGeometry(0.15, 0.165, 0.018, 48), 0.009);
   }
   part(new CylinderGeometry(0.0535, 0.0535, 0.012, 40), 1.563);
+  if (!hoopToo) return group;
   part(new CylinderGeometry(0.006, 0.006, 0.17, 10), 1.65);
   const hoop = new Mesh(new TorusGeometry(0.094, 0.0045, 10, 64), brass);
   hoop.rotation.x = Math.PI / 2;
@@ -172,11 +239,28 @@ function stand(pole: boolean) {
   return group;
 }
 
+/** Ramallah's sash of burgundy and yellow atlas silk. */
+function sashTexture() {
+  const element = document.createElement('canvas');
+  element.width = 8;
+  element.height = 64;
+  const g = element.getContext('2d')!;
+  g.fillStyle = '#6E1B2E';
+  g.fillRect(0, 0, 8, 64);
+  g.fillStyle = '#D6A93F';
+  for (const y of [6, 18, 30, 42, 54]) g.fillRect(0, y, 8, 3);
+  const texture = new CanvasTexture(element);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
 export class GownModel {
   readonly group = new Group();
   readonly motion = motionUniforms();
   turn = 0;
   speed = 0;
+  /** While a hand turns the dress, the hand sets the angle and speed only moves the cloth. */
+  held = false;
   private lagSpeed = 0;
   private liftSpeed = 0;
   private swaySpeed = 0;
@@ -191,6 +275,11 @@ export class GownModel {
   static async load(gown: Gown): Promise<GownModel> {
     const model = new GownModel(gown);
     formPieces ??= loadPieces('form').catch((error) => { formPieces = undefined; throw error; });
+    if (gown.city) {
+      const [cut, sleeves, neck] = await Promise.all([loadCut(CITIES[gown.city].cut), loadCut('sleeves'), formPieces]);
+      await model.buildCity(gown.city, cut, sleeves, neck.get('form')!);
+      return model;
+    }
     const [pieces, form] = await Promise.all([loadPieces(gown.id), formPieces]);
     model.build(pieces, form.get('form')!);
     return model;
@@ -258,7 +347,68 @@ export class GownModel {
     this.setLook(gown.colors[0].hex, gown.fabric);
   }
 
+  private async buildCity(id: string, cut: Map<string, BufferGeometry>, sleeves: Map<string, BufferGeometry>, form: BufferGeometry) {
+    const { motion, group } = this;
+    const city = CITIES[id];
+    const drawn = await drawCity(id);
+    const depth = addMotion(new MeshDepthMaterial({ depthPacking: RGBADepthPacking, side: DoubleSide }), motion) as MeshDepthMaterial;
+    const silk = id === 'nablus' || id === 'quds';
+    const dye = (map: Texture | null, color = '#ffffff') => addMotion(new MeshPhysicalMaterial({
+      map, color, side: DoubleSide, vertexColors: true, alphaTest: map ? 0.5 : 0,
+      roughness: silk ? 0.55 : 0.86, sheen: 0.25, sheenRoughness: 0.6, envMapIntensity: 0.85,
+    }), motion);
+    const wear = (geometry: BufferGeometry, material: Material) => {
+      const mesh = new Mesh(geometry, material);
+      mesh.frustumCulled = false;
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.customDepthMaterial = depth;
+      group.add(mesh);
+    };
+    const front = dye(drawn.front);
+    const back = dye(drawn.back);
+    const arm = dye(drawn.sleeve);
+    const outer = cut.get(city.cut === 'coat' ? 'coat' : 'body')!;
+    outer.userData.panels ??= cutPanels(outer);
+    for (const panel of outer.userData.panels as ReturnType<typeof cutPanels>) wear(panel.geometry, panel.side === 'front' ? front : back);
+    for (const side of ['L', 'R']) wear(sleeves.get(city.sleeve + side)!, arm);
+    if (city.cut === 'coat') {
+      // A plain white dress underneath. Its sleeves show only where the coat's are short.
+      const white = dye(null, '#EFE9DC');
+      wear(cut.get('body')!, white);
+      if (city.sleeve === 'short') for (const side of ['L', 'R']) wear(sleeves.get(`winged${side}`)!, white);
+    }
+    if (cut.has('under')) wear(cut.get('under')!, dye(null, '#1A1A20'));
+    if (cut.has('sash')) wear(cut.get('sash')!, dye(sashTexture()));
+    const neck = new Mesh(form, linen);
+    neck.castShadow = neck.receiveShadow = true;
+    group.add(neck, stand(city.cut === 'coat', false));
+  }
+
+  textures(): Texture[] {
+    const found = new Set<Texture>();
+    this.group.traverse((node) => {
+      const map = node instanceof Mesh ? (node.material as MeshPhysicalMaterial).map : null;
+      if (map) found.add(map);
+    });
+    return [...found];
+  }
+
+  /** Frees this dress's memory. Shared cuts stay for the other cities. */
+  dispose() {
+    this.group.traverse((node) => {
+      if (!(node instanceof Mesh) || node.material === brass || node.material === linen) return;
+      const material = node.material as MeshPhysicalMaterial;
+      material.map?.dispose();
+      material.bumpMap?.dispose();
+      material.dispose();
+      node.customDepthMaterial?.dispose();
+      if (!this.gown.city && node !== this.veil) (node.geometry as BufferGeometry).dispose();
+    });
+    this.group.removeFromParent();
+  }
+
   setLook(hex: string, fabric: FabricId) {
+    if (this.gown.city) return;
     applyFabric(this.cloth, fabric, hex);
     // White lace only shows if the cloth under it is a touch deeper.
     if (this.gown.trim === 'lace') this.cloth.color.multiplyScalar(0.86);
@@ -284,8 +434,8 @@ export class GownModel {
   /** Advances the turn and lets the skirt catch up, as loose cloth does. */
   step(dt: number, sideways: number, calm: boolean) {
     const before = this.speed;
-    this.turn += this.speed * dt;
-    this.speed *= Math.exp(-dt * 1.5);
+    if (!this.held) this.turn += this.speed * dt;
+    this.speed *= Math.exp(-dt * (this.held ? 9 : 1.5));
     if (Math.abs(this.speed) < 0.002) this.speed = 0;
     const gain = (this.speed - before) / Math.max(dt, 1e-3);
 

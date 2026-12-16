@@ -27,6 +27,7 @@ h2:focus { outline: none; }
 .name { position: fixed; z-index: 0; inset-inline-start: var(--edge); top: 50%; transform: translateY(-62%); pointer-events: none; user-select: none; }
 .name h1 { font: 700 clamp(88px, 17.5vw, 290px)/1.25 var(--display); transition: opacity .35s; }
 :lang(en) .name h1 { font-size: clamp(64px, 10.5vw, 176px); }
+:lang(en) .tailor h2 { font-size: clamp(42px, 4.4vw, 64px); }
 #stage { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; cursor: grab; display: block; }
 #stage[data-grabbing] { cursor: grabbing; }
 .bar, .about, .browse, .tailor { position: fixed; z-index: 2; }
@@ -58,6 +59,12 @@ h2:focus { outline: none; }
 .quiet { min-height: 44px; display: inline-flex; align-items: center; gap: 8px; text-decoration: underline; text-underline-offset: 6px; text-decoration-color: var(--line); }
 .quiet:hover { text-decoration-color: var(--ink); }
 
+/* City picker, shown with the traditional dresses */
+.cities { position: fixed; z-index: 2; top: 76px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 2 * var(--edge)); display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px; }
+.cities button { min-height: 44px; padding: 6px 14px; border-radius: 22px; white-space: nowrap; font-size: 15px; color: var(--ink-soft); }
+.cities button:hover { color: var(--ink); }
+.cities button[aria-current='true'] { background: var(--ink); color: #fff; }
+
 /* Opened gown */
 .tailor { inset-inline-start: var(--edge); top: 96px; bottom: clamp(20px, 4vh, 44px); width: min(380px, 34vw); display: flex; flex-direction: column; justify-content: center; gap: 22px; overflow-y: auto; scrollbar-width: none; padding: 4px; }
 .tailor > :first-child { margin-top: auto; }
@@ -71,6 +78,17 @@ h2:focus { outline: none; }
 .choice { display: flex; gap: 20px; }
 .choice button { min-height: 44px; border-bottom: 2px solid transparent; color: var(--ink-soft); }
 .choice button[aria-checked='true'] { color: var(--ink); font-weight: 600; border-color: var(--ink); }
+.tailor[data-kind='city'] { gap: 16px; }
+.tailor[data-kind='city'] .acts { position: sticky; bottom: -4px; z-index: 1; padding: 10px 0 6px; }
+.tailor[data-kind='city']:has(details[open]) .acts { background: var(--wall); }
+.facts { display: grid; gap: 12px; }
+.tailor .facts dt { margin-bottom: 1px; }
+.tailor .facts dd, .tailor .price dd { font-size: 16px; font-weight: 400; line-height: 1.55; }
+.sources { font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
+.sources summary { min-height: 44px; display: list-item; align-content: center; cursor: pointer; color: var(--ink); font-size: 15px; }
+.sources li { margin-bottom: 4px; }
+.sources a { color: var(--ink); text-underline-offset: 4px; }
+.sources p { margin-top: 6px; }
 .two { display: flex; gap: 40px; flex-wrap: wrap; }
 .tailor dd { font-size: 18px; font-weight: 500; }
 .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
@@ -78,7 +96,7 @@ h2:focus { outline: none; }
 .spin button { pointer-events: auto; background: var(--wall); }
 .spin span { font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
 
-body[data-view='open'] .about, body[data-view='open'] .browse { display: none; }
+body[data-view='open'] .about, body[data-view='open'] .browse, body[data-view='open'] .cities { display: none; }
 body[data-view='open'] .name h1 { opacity: 0; }
 body[data-view='open'] .tailor { animation: arrive .5s .12s both; }
 @keyframes arrive { from { opacity: 0; } }
@@ -117,6 +135,9 @@ dialog::backdrop { background: rgba(14, 32, 28, .55); }
   .tabs { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; gap: 8px; }
   .tabs button { font-size: 15px; }
   .tools { gap: 16px; font-size: 15px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .cities { top: 96px; left: 0; transform: none; max-width: 100vw; padding-inline: var(--edge); }
+  body:has(.cities:not([hidden])) .name { top: 146px; }
   .name { inset-inline: 0; top: 124px; transform: none; text-align: center; }
   .name h1 { font-size: clamp(78px, 23vw, 180px); line-height: 1.2; }
   :lang(en) .name h1 { font-size: clamp(60px, 18vw, 150px); }
@@ -129,6 +150,7 @@ dialog::backdrop { background: rgba(14, 32, 28, .55); }
   .tailor { inset-inline: 0; top: auto; bottom: 0; width: auto; max-height: 47dvh; padding: 14px var(--edge) 18px; gap: 12px; background: var(--wall); justify-content: flex-start; }
   .tailor h2 { font-size: 42px; line-height: 1.7; margin-top: -8px; }
   .tailor .line { display: none; }
+  .tailor[data-kind='city'] .acts { background: var(--wall); bottom: -18px; margin-bottom: -18px; padding-bottom: 18px; }
   .tailor .head { display: flex; justify-content: space-between; align-items: center; }
   .swatches { gap: 10px; }
   .two { gap: 8px 32px; }

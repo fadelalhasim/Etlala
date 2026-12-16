@@ -5,3 +5,4 @@ server/data/
 .env
 .claude/
 .codegraph/
+__pycache__/

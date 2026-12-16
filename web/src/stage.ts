@@ -6,7 +6,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { COLLECTIONS, type FabricId, type Gown } from './data';
 import { GownModel } from './gown';
 
-interface Place { gown: Gown; holder: Group; model?: GownModel; request?: Promise<GownModel> }
+interface Place { gown: Gown; holder: Group; model?: GownModel; request?: Promise<GownModel>; broken?: boolean }
 
 interface Events {
   focus: (index: number) => void;
@@ -16,6 +16,8 @@ interface Events {
 
 const RADIUS = 5.6;
 const STEP = 0.39;
+/** Gowns kept ready on each side of the one in view. */
+const KEEP = 3;
 const ease = (rate: number, dt: number) => 1 - Math.exp(-rate * dt);
 
 /** The room. Gowns stand on an arc and the visitor slides along it. */
@@ -32,6 +34,7 @@ export class Stage {
   private openness = 0;
   private opened = false;
   private focused = -1;
+  private fetching = false;
   private wall = new Color();
   private direction = -1;
   private last = 0;
@@ -91,7 +94,8 @@ export class Stage {
   // Loading ------------------------------------------------------------------
   load(index: number): Promise<GownModel> {
     const place = this.places[index];
-    place.request ??= GownModel.load(place.gown).then((model) => {
+    place.request ??= GownModel.load(place.gown).then(async (model) => {
+      await this.warm(model);
       place.model = model;
       // Everyone starts slightly turned, which shows the shape better than straight on.
       model.turn = 0.42;
@@ -106,12 +110,45 @@ export class Stage {
     return place.request;
   }
 
+  /** Sends textures and shaders to the graphics card one at a time, so no frame is dropped for them. */
+  private async warm(model: GownModel) {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+    for (const texture of model.textures()) {
+      this.renderer.initTexture(texture);
+      await pause();
+    }
+    await this.renderer.compileAsync(model.group, this.camera, this.scene).catch(() => {});
+  }
+
   async loadAll(first: number) {
     await this.load(first);
-    const rest = this.places.map((_, i) => i).filter((i) => i !== first).sort((a, b) => Math.abs(a - first) - Math.abs(b - first));
-    void (async () => {
-      for (const index of rest) await this.load(index).catch(() => {});
-    })();
+    void this.keepNearby();
+  }
+
+  /** Holds only the gowns around the visitor, so phones never run out of memory. */
+  private async keepNearby() {
+    if (this.fetching) return;
+    this.fetching = true;
+    try {
+      for (;;) {
+        const here = this.index;
+        const next = this.places.map((_, i) => i)
+          .filter((i) => Math.abs(i - here) <= KEEP && !this.places[i].request && !this.places[i].broken)
+          .sort((a, b) => Math.abs(a - here) - Math.abs(b - here))[0];
+        this.places.forEach((place, i) => {
+          if (Math.abs(i - here) <= KEEP + 2 || !place.model) return;
+          place.model.dispose();
+          place.model = place.request = undefined;
+        });
+        if (next === undefined) return;
+        // Neighbours wait until the visitor has stopped moving.
+        while (next !== this.index && Math.abs(this.at - this.target) > 0.01) await new Promise((resolve) => setTimeout(resolve, 120));
+        if (this.index !== here) continue;
+        await this.load(next).catch(() => { this.places[next].broken = true; });
+      }
+    } finally {
+      this.fetching = false;
+    }
   }
 
   // Controls -----------------------------------------------------------------
@@ -173,6 +210,7 @@ export class Stage {
       if (this.opened) {
         const model = this.places[this.index].model;
         if (model) {
+          model.held = true;
           model.turn += dx * 0.009;
           const speed = (dx * 0.009) / dt;
           model.speed = model.speed * 0.6 + Math.max(-14, Math.min(14, speed)) * 0.4;
@@ -187,6 +225,12 @@ export class Stage {
       if (event.pointerId !== id) return;
       id = null;
       delete canvas.dataset.grabbing;
+      // Holding still before letting go means stop, not spin.
+      const model = this.places[this.index].model;
+      if (this.opened && model) {
+        model.held = false;
+        if (event.timeStamp - when > 90) model.speed = 0;
+      }
       const still = Math.hypot(event.clientX - startX, event.clientY - startY) < 7;
       if (event.type === 'pointerup' && still && !this.opened) return this.pick(event);
       if (!this.opened) this.target = Math.max(0, Math.min(this.places.length - 1, Math.round(this.target + Math.max(-1.2, Math.min(1.2, this.velocity * 0.18)))));
@@ -249,6 +293,8 @@ export class Stage {
     if (index !== this.focused) {
       this.focused = index;
       this.events.focus(index);
+      this.places[index].broken = false;
+      void this.keepNearby();
     }
 
     // Wall color flows from one collection to the next.

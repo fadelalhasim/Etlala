@@ -12,7 +12,7 @@ const en = {
   fittings: 'Fitting requests', fittingsHint: 'Sent from the 3D website. Delete a request when it is no longer needed.', gowns: '3D gowns',
   gownsHint: 'Gowns on the website. Without a price, the site says it is given at the fitting.', phone: 'Phone', gown: 'Gown', eventDate: 'Event date', note: 'Note',
   withVeil: 'with veil', fittingNew: 'New', fittingContacted: 'Contacted', fittingDone: 'Done', deleteFitting: 'Delete request', confirmDeleteFitting: 'Delete this request permanently?',
-  collection: 'Collection', collection_wedding: 'Wedding', collection_engagement: 'Engagement', collection_henna: 'Henna night', collection_evening: 'Evening',
+  collection: 'Collection', collection_wedding: 'Wedding', collection_engagement: 'Engagement', collection_henna: 'Henna night', collection_evening: 'Evening', collection_heritage: 'City dresses',
   // Overview
   usersTotal: 'Customers', looksTotal: 'Looks created', clicksTotal: 'Clicks to stores', revenue: 'Revenue',
   thisWeek: '{n} this week', approxUsd: 'USD equivalent before store fees, {n} payments', looksDaily: 'Looks per day', clicksDaily: 'Store clicks per day',
@@ -64,7 +64,7 @@ const ar: typeof en = {
   fittings: 'مواعيد القياس', fittingsHint: 'تصل من الموقع ثلاثي الأبعاد. احذف الطلب عند انتهاء الحاجة إليه.', gowns: 'فساتين 3D',
   gownsHint: 'فساتين الموقع. من دون سعر يكتب الموقع أن السعر يُحدَّد عند القياس.', phone: 'الهاتف', gown: 'الفستان', eventDate: 'تاريخ المناسبة', note: 'ملاحظة',
   withVeil: 'مع طرحة', fittingNew: 'جديد', fittingContacted: 'تم التواصل', fittingDone: 'منتهٍ', deleteFitting: 'حذف الطلب', confirmDeleteFitting: 'حذف هذا الطلب نهائيًا؟',
-  collection: 'المجموعة', collection_wedding: 'الزفاف', collection_engagement: 'الخطوبة', collection_henna: 'الحنّاء', collection_evening: 'السهرة',
+  collection: 'المجموعة', collection_wedding: 'الزفاف', collection_engagement: 'الخطوبة', collection_henna: 'الحنّاء', collection_evening: 'السهرة', collection_heritage: 'أثواب المدن',
   usersTotal: 'العملاء', looksTotal: 'الإطلالات المنشأة', clicksTotal: 'النقرات إلى المتاجر', revenue: 'الإيرادات',
   thisWeek: '{n} هذا الأسبوع', approxUsd: 'بما يعادل الدولار قبل عمولة المتاجر، {n} عملية دفع', looksDaily: 'الإطلالات يوميًا', clicksDaily: 'نقرات المتاجر يوميًا',
   last14: 'آخر 14 يومًا', topOccasions: 'المناسبات الأكثر طلبًا', catalogHealth: 'الكتالوج',

@@ -1,6 +1,8 @@
+import { CITY_GOWNS } from './heritage';
+
 export type Lang = 'ar' | 'en';
 export interface Bi { ar: string; en: string }
-export type CollectionId = 'wedding' | 'engagement' | 'henna' | 'evening';
+export type CollectionId = 'wedding' | 'engagement' | 'henna' | 'evening' | 'heritage';
 export type FabricId = 'satin' | 'crepe' | 'velvet';
 export type TrimId = 'lace' | 'tatreez' | 'none';
 
@@ -21,6 +23,8 @@ export interface Gown {
   /** Sleeves cut from lace instead of the gown's fabric. */
   sheerSleeves?: boolean;
   veil?: boolean;
+  /** Set for the traditional city dresses. See heritage.ts. */
+  city?: string;
   price?: { amount: number; symbol: Bi } | null;
 }
 
@@ -30,6 +34,7 @@ export const COLLECTIONS: { id: CollectionId; name: Bi; wall: string }[] = [
   { id: 'engagement', name: { ar: 'الخطوبة', en: 'Engagement' }, wall: '#EDBFC3' },
   { id: 'henna', name: { ar: 'الحنّاء', en: 'Henna night' }, wall: '#DFA24A' },
   { id: 'evening', name: { ar: 'السهرة', en: 'Evening' }, wall: '#A3B5D6' },
+  { id: 'heritage', name: { ar: 'أثواب المدن', en: 'City dresses' }, wall: '#C9B8DC' },
 ];
 
 const c = (id: string, ar: string, en: string, hex: string): Swatch => ({ id, name: { ar, en }, hex });
@@ -68,7 +73,7 @@ export const GOWNS: Gown[] = [
   },
   {
     id: 'canaan', collection: 'henna', name: { ar: 'كنعان', en: 'Canaan' },
-    line: { ar: 'ثوب بتطريز فلاحي على الصدر والذيل والأكمام، لليلة الحنّاء.', en: 'A thobe with cross-stitch on the chest, hem and sleeves, made for henna night.' },
+    line: { ar: 'تصميم معاصر بغرزة الصليب على الصدر والذيل والأكمام، لليلة الحنّاء.', en: 'A modern design in cross-stitch on the chest, hem and sleeves, for henna night.' },
     colors: [c('black', 'أسود', 'Black', '#1C1A1E'), c('wine', 'نبيتي', 'Wine', '#5E1426'), c('white', 'أبيض', 'White', '#F2EEE6'), c('indigo', 'نيلي', 'Indigo', '#22305E')],
     fabric: 'crepe', trim: 'tatreez', thread: '#C2202E',
   },
@@ -90,6 +95,7 @@ export const GOWNS: Gown[] = [
     colors: [c('berry', 'توتي', 'Berry', '#6E1440'), c('black', 'أسود', 'Black', '#1C1A1E'), c('emerald', 'زمردي', 'Emerald', '#0D4D3B'), c('rust', 'نحاسي', 'Copper', '#8E3E1E')],
     fabric: 'velvet', trim: 'none', thread: '#FFFFFF',
   },
+  ...CITY_GOWNS,
 ];
 
 export const FABRICS: { id: FabricId; name: Bi }[] = [
@@ -110,6 +116,9 @@ const en = {
   privacy: 'We use your number only to arrange this fitting.',
   nameError: 'Enter your name', phoneError: 'Enter a phone number with 7 digits or more', sendError: 'The request was not sent. Check your connection and try again.',
   rateError: 'Too many requests in a short time. Wait a minute and try again.',
+  cityDress: 'traditional dress', cloth: 'Cloth', cut: 'Cut', embroidery: 'Embroidery', motifs: 'Motifs', sources: 'Sources', cities: 'Cities',
+  drawn: 'A digital drawing after this piece, not a stitch-for-stitch copy. The back follows the written description, because the museum publishes the front.',
+  drawnPlain: 'A digital drawing after this piece, not a stitch-for-stitch copy.',
   loading: 'Preparing the gowns', noWebgl: 'This browser cannot show 3D. You can still choose a gown and book a fitting.', loadError: 'This gown did not load. Check your connection and reload the page.',
 };
 const ar: typeof en = {
@@ -124,6 +133,9 @@ const ar: typeof en = {
   privacy: 'نستخدم رقمك لترتيب هذا الموعد فقط.',
   nameError: 'اكتبي اسمك', phoneError: 'اكتبي رقم هاتف من 7 أرقام على الأقل', sendError: 'لم يُرسل الطلب. تحققي من الاتصال وحاولي مجددًا.',
   rateError: 'طلبات كثيرة في وقت قصير. انتظري دقيقة ثم حاولي مجددًا.',
+  cityDress: 'ثوب تقليدي', cloth: 'القماش', cut: 'القصّة', embroidery: 'التطريز', motifs: 'الوحدات', sources: 'المصادر', cities: 'المدن',
+  drawn: 'رسم رقمي عن هذه القطعة، وليس نسخة غرزة بغرزة. الظهر مرسوم من الوصف المكتوب لأن المتحف ينشر صورة الأمام.',
+  drawnPlain: 'رسم رقمي عن هذه القطعة، وليس نسخة غرزة بغرزة.',
   loading: 'نجهّز الفساتين', noWebgl: 'هذا المتصفح لا يعرض المجسّمات. يمكنك اختيار فستان وحجز موعد قياس.', loadError: 'لم يُحمَّل هذا الفستان. تحققي من الاتصال وأعيدي تحميل الصفحة.',
 };
 export const TEXT = { ar, en };

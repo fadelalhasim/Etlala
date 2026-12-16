@@ -42,6 +42,19 @@ const GOWNS = [
   ['henna', 'henna', 'زيتونة', 'Zaytouna'],
   ['layl', 'evening', 'ليل', 'Layl'],
   ['toot', 'evening', 'توت', 'Toot'],
+  ['thobe-gaza', 'heritage', 'غزة', 'Gaza'],
+  ['thobe-majdal', 'heritage', 'المجدل', 'Al-Majdal'],
+  ['thobe-isdud', 'heritage', 'أسدود', 'Isdud'],
+  ['thobe-dajan', 'heritage', 'بيت دجن', 'Beit Dajan'],
+  ['thobe-ramla', 'heritage', 'الرملة', 'Ramla'],
+  ['thobe-quds', 'heritage', 'القدس', 'Jerusalem'],
+  ['thobe-ramallah', 'heritage', 'رام الله', 'Ramallah'],
+  ['thobe-bethlehem', 'heritage', 'بيت لحم', 'Bethlehem'],
+  ['thobe-khalil', 'heritage', 'الخليل', 'Hebron'],
+  ['thobe-beersheba', 'heritage', 'بئر السبع', 'Beersheba'],
+  ['thobe-jericho', 'heritage', 'أريحا', 'Jericho'],
+  ['thobe-nablus', 'heritage', 'نابلس', 'Nablus'],
+  ['thobe-jalil', 'heritage', 'الجليل', 'Galilee'],
 ] as const;
 
 /** Rounds a converted price to a tidy figure in that currency. */
@@ -77,7 +90,8 @@ export function seedReference(db: Db) {
     });
     GOWNS.forEach(([id, collection, nameAr, nameEn], index) => {
       db.run(
-        'INSERT OR IGNORE INTO gowns (id, collection, name_ar, name_en, sort) VALUES (?, ?, ?, ?, ?)',
+        `INSERT INTO gowns (id, collection, name_ar, name_en, sort) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET sort = excluded.sort`,
         id, collection, nameAr, nameEn, index,
       );
     });

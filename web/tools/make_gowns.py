@@ -438,11 +438,12 @@ def make_veil():
     save("veil", [piece])
 
 
-wanted = [a for a in sys.argv[sys.argv.index("--") + 1:] if a != "--keep"] if "--" in sys.argv else []
-for target in wanted or ["form", "veil", *GOWNS]:
-    if target == "form":
-        make_form()
-    elif target == "veil":
-        make_veil()
-    else:
-        make_gown(target)
+if __name__ == "__main__":
+    wanted = [a for a in sys.argv[sys.argv.index("--") + 1:] if a != "--keep"] if "--" in sys.argv else []
+    for target in wanted or ["form", "veil", *GOWNS]:
+        if target == "form":
+            make_form()
+        elif target == "veil":
+            make_veil()
+        else:
+            make_gown(target)

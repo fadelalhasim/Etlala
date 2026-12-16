@@ -3,6 +3,7 @@ import '@fontsource/aref-ruqaa/latin-700.css';
 import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
 import { COLLECTIONS, FABRICS, GOWNS, TEXT, type Bi, type FabricId, type Gown, type Lang, type TextKey } from './data';
+import { CITIES } from './heritage';
 import { Stage } from './stage';
 
 interface Look { color: number; fabric: FabricId; veil: boolean }
@@ -59,7 +60,7 @@ let stage: Stage | null = null;
 const current = () => gowns[index];
 const lookOf = (gown: Gown) => looks.get(gown.id)!;
 const describe = (gown: Gown, look: Look) =>
-  [say(gown.colors[look.color].name), say(FABRICS.find((f) => f.id === look.fabric)!.name), look.veil ? t('veilOn') : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
+  gown.city ? t('cityDress') : [say(gown.colors[look.color].name), say(FABRICS.find((f) => f.id === look.fabric)!.name), look.veil ? t('veilOn') : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
 
 function notice(text: string) {
   document.querySelector('.notice')?.remove();
@@ -80,6 +81,13 @@ function drawFocus() {
   $<HTMLButtonElement>('prev').disabled = index === 0;
   $<HTMLButtonElement>('next').disabled = index === gowns.length - 1;
   for (const tab of $('tabs').children) tab.setAttribute('aria-current', String((tab as HTMLElement).dataset.id === gown.collection));
+  const cities = $('cities');
+  cities.hidden = gown.collection !== 'heritage';
+  for (const item of cities.children) {
+    const on = (item as HTMLElement).dataset.id === gown.id;
+    item.setAttribute('aria-current', String(on));
+    if (on && !cities.hidden) cities.scrollTo({ left: (item as HTMLElement).offsetLeft - cities.clientWidth / 2 + (item as HTMLElement).offsetWidth / 2, behavior: 'smooth' });
+  }
 }
 
 function drawText() {
@@ -91,6 +99,7 @@ function drawText() {
   $('lang').lang = lang === 'ar' ? 'en' : 'ar';
   $('tabs').innerHTML = COLLECTIONS.filter((item) => gowns.some((gown) => gown.collection === item.id))
     .map((item) => `<button type="button" data-id="${item.id}">${say(item.name)}</button>`).join('');
+  $('cities').innerHTML = gowns.filter((gown) => gown.city).map((gown) => `<button type="button" data-id="${gown.id}">${escape(say(gown.name))}</button>`).join('');
   drawPicksCount();
   drawFocus();
   if (opened) drawTailor();
@@ -109,6 +118,14 @@ function go(next: number) {
 }
 
 // Opened gown ------------------------------------------------------------------
+function cityFacts(id: string) {
+  const city = CITIES[id];
+  const row = (label: TextKey, value: Bi) => `<div><dt>${t(label)}</dt><dd>${say(value)}</dd></div>`;
+  const source = (item: { label: Bi; url: string }) => `<li><a href="${item.url}" target="_blank" rel="noopener">${say(item.label)}</a></li>`;
+  return `<dl class="facts">${row('cloth', city.cloth)}${row('cut', city.shape)}${row('embroidery', city.work)}${row('motifs', city.motifs)}</dl>
+    <details class="sources"><summary>${t('sources')}</summary><ul>${source(city.piece)}${source(city.also)}</ul><p>${t(city.piece.url.includes('catalogit') ? 'drawn' : 'drawnPlain')}</p></details>`;
+}
+
 function drawTailor() {
   const gown = current();
   const look = lookOf(gown);
@@ -116,13 +133,14 @@ function drawTailor() {
   const price = gown.price
     ? `${gown.price.amount.toLocaleString('en-US')} ${escape(say(gown.price.symbol))}`
     : t('priceLater');
+  $('tailor').dataset.kind = gown.city ? 'city' : 'gown';
   $('tailor').innerHTML = `
     <div class="head">
       <button class="quiet" type="button" data-do="close">${t('back')}</button>
       <h2 tabindex="-1">${escape(say(gown.name))}</h2>
     </div>
     <p class="line">${say(gown.line)}</p>
-    <fieldset role="radiogroup" aria-label="${t('color')}"><legend>${t('color')}</legend>
+    ${gown.city ? cityFacts(gown.city) : `<fieldset role="radiogroup" aria-label="${t('color')}"><legend>${t('color')}</legend>
       <div class="swatches">
         ${gown.colors.map((swatch, i) => `<button type="button" class="swatch" role="radio" aria-checked="${i === look.color}" aria-label="${say(swatch.name)}" style="--c:${swatch.hex}" data-color="${i}"></button>`).join('')}
         <output>${say(gown.colors[look.color].name)}</output>
@@ -138,8 +156,8 @@ function drawTailor() {
           <button type="button" role="radio" aria-checked="${!look.veil}" data-veil="0">${t('veilOff')}</button>
         </div>
       </fieldset>` : ''}
-    </div>
-    <dl><dt>${t('price')}</dt><dd>${price}</dd></dl>
+    </div>`}
+    ${gown.city && !gown.price ? '' : `<dl class="price"><dt>${t('price')}</dt><dd>${price}</dd></dl>`}
     <div class="acts">
       <button class="solid" type="button" data-do="book">${t('book')}</button>
       <button class="quiet" type="button" data-do="pick">${isPick ? t('unsave') : t('save')}</button>
@@ -307,6 +325,12 @@ $('tabs').addEventListener('click', (event) => {
   if (!id) return;
   if (opened) setOpen(false);
   go(gowns.findIndex((gown) => gown.collection === id));
+});
+$('cities').addEventListener('click', (event) => {
+  const id = (event.target as HTMLElement).closest('button')?.dataset.id;
+  if (!id) return;
+  if (opened) setOpen(false);
+  go(gowns.findIndex((gown) => gown.id === id));
 });
 document.querySelector('.logo')!.addEventListener('click', (event) => {
   event.preventDefault();
