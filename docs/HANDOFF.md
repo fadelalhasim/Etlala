@@ -22,6 +22,7 @@
 - `admin/`: React وVite، ويخدمها الخادم على `/admin/`.
 - `web/`: موقع الفساتين ثلاثي الأبعاد (Vite وTypeScript وthree.js)، ويخدمه الخادم على `/`.
   - المجسّمات من محاكاة قماش في Blender عبر `web/tools/make_gowns.py`، ومحفوظة في `web/public/models` بامتداد `.gown`.
+  - الذيل والطرحة يتحركان بمحاكاة مباشرة في المتصفح (`web/src/drape.ts`)، ويُرفعان بالسحب أو بالأزرار. أكمام أثواب المدن تُحاكى فوق ذراع في `web/tools/make_thobes.py`: ضيقة وقصيرة ومجنّحة وطويلة.
   - مواعيد القياس والفساتين: `server/src/routes/gowns.ts`، وصفحتاهما في `admin/src/pages/Gowns.tsx`.
 - `mobile/`: Expo SDK 58 وExpo Router. الشاشات في `src/app/`، والهوية في `src/lib/brand.ts`، والنصوص في `src/lib/strings.ts`.
 

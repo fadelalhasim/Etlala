@@ -4,6 +4,7 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { COLLECTIONS, type FabricId, type Gown } from './data';
+import type { Drape } from './drape';
 import { GownModel } from './gown';
 
 interface Place { gown: Gown; holder: Group; model?: GownModel; request?: Promise<GownModel>; broken?: boolean }
@@ -11,6 +12,10 @@ interface Place { gown: Gown; holder: Group; model?: GownModel; request?: Promis
 interface Events {
   focus: (index: number) => void;
   open: (index: number) => void;
+  /** A hand took the train or veil, so it is no longer held up by the button. */
+  grabbed: () => void;
+  /** The visitor turned the gown by hand. */
+  turned: () => void;
   failed: (gown: Gown) => void;
 }
 
@@ -33,6 +38,8 @@ export class Stage {
   private velocity = 0;
   private openness = 0;
   private opened = false;
+  /** Height of the panel that covers the lower part of a phone screen. */
+  panel = 0;
   private focused = -1;
   private fetching = false;
   private wall = new Color();
@@ -161,6 +168,7 @@ export class Stage {
   }
 
   go(index: number, instant = false) {
+    if (index !== this.index) this.layDown();
     this.target = Math.max(0, Math.min(this.places.length - 1, index));
     this.velocity = 0;
     if (instant || this.calm) this.at = this.target;
@@ -168,13 +176,53 @@ export class Stage {
 
   setOpen(open: boolean) {
     this.opened = open;
-    if (!open) return;
-    this.target = this.index;
+    if (open) this.target = this.index;
+    else this.layDown();
   }
 
-  twirl() {
+  private layDown() {
+    for (const drape of this.places[this.index].model?.loose ?? []) drape.drop();
+  }
+
+  /** Raises or lowers the train or veil without a hand on it. */
+  raise(part: 'train' | 'veil', on: boolean) {
     const model = this.places[this.index].model;
-    if (model) model.speed += this.calm ? 1.6 : 9.5;
+    (part === 'train' ? model?.train : model?.veilCloth)?.raise(on);
+    // Both hang behind the gown, so it turns to show them.
+    if (on) model?.showSide(2.1);
+  }
+
+  /** The loose cloth under the pointer, if it is the nearest thing there. */
+  private clothAt(clientX: number, clientY: number, reach: number) {
+    const place = this.places[this.index];
+    if (!this.opened || !place.model) return null;
+    const box = this.canvas.getBoundingClientRect();
+    const point = new Vector3();
+    const seen: { drape: Drape; index: number; x: number; y: number; far: number; depth: number }[] = [];
+    for (const drape of place.model.loose) {
+      const { points, free } = drape;
+      for (let i = 0; i < free.length; i++) {
+        point.set(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]);
+        place.holder.localToWorld(point);
+        const far = point.distanceTo(this.camera.position);
+        point.project(this.camera);
+        const x = ((point.x + 1) / 2) * box.width + box.left - clientX;
+        const y = ((1 - point.y) / 2) * box.height + box.top - clientY;
+        if (Math.hypot(x, y) < reach + 12) seen.push({ drape, index: i, x, y, far, depth: point.z });
+      }
+    }
+    // The nearest liftable point wins, unless other cloth covers that very spot.
+    return seen
+      .filter((spot) => spot.drape.free[spot.index] > 0.3 && Math.hypot(spot.x, spot.y) < reach)
+      .sort((one, two) => Math.hypot(one.x, one.y) - Math.hypot(two.x, two.y))
+      .find((spot) => !seen.some((other) => spot.far - other.far > 0.14 && Math.hypot(other.x - spot.x, other.y - spot.y) < 11)) ?? null;
+  }
+
+  /** Where the pointer is in the room, at the depth of the cloth it holds. */
+  private handAt(clientX: number, clientY: number, depth: number) {
+    const box = this.canvas.getBoundingClientRect();
+    const point = new Vector3(((clientX - box.left) / box.width) * 2 - 1, 1 - ((clientY - box.top) / box.height) * 2, depth).unproject(this.camera);
+    return this.places[this.index].holder.worldToLocal(point);
   }
 
   async dress(hex: string, fabric: FabricId, veil: boolean) {
@@ -191,9 +239,15 @@ export class Stage {
     let startX = 0;
     let startY = 0;
     let when = 0;
+    let cloth: ReturnType<Stage['clothAt']> = null;
     canvas.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       id = event.pointerId;
+      cloth = this.clothAt(event.clientX, event.clientY, event.pointerType === 'touch' ? 30 : 20);
+      if (cloth) {
+        cloth.drape.grab(cloth.index);
+        this.events.grabbed();
+      }
       canvas.setPointerCapture(id);
       x = startX = event.clientX;
       startY = event.clientY;
@@ -202,7 +256,15 @@ export class Stage {
       canvas.dataset.grabbing = '';
     });
     canvas.addEventListener('pointermove', (event) => {
+      if (id === null && this.opened && event.pointerType === 'mouse') {
+        canvas.toggleAttribute('data-cloth', !!this.clothAt(event.clientX, event.clientY, 20));
+      }
       if (event.pointerId !== id) return;
+      if (cloth) {
+        const hand = this.handAt(event.clientX, event.clientY, cloth.depth);
+        cloth.drape.moveHand(hand.x, hand.y, hand.z);
+        return;
+      }
       const dx = event.clientX - x;
       const dt = Math.max(4, event.timeStamp - when) / 1000;
       x = event.clientX;
@@ -211,6 +273,7 @@ export class Stage {
         const model = this.places[this.index].model;
         if (model) {
           model.held = true;
+          if (Math.abs(x - startX) > 24) this.events.turned();
           model.turn += dx * 0.009;
           const speed = (dx * 0.009) / dt;
           model.speed = model.speed * 0.6 + Math.max(-14, Math.min(14, speed)) * 0.4;
@@ -225,6 +288,11 @@ export class Stage {
       if (event.pointerId !== id) return;
       id = null;
       delete canvas.dataset.grabbing;
+      if (cloth) {
+        cloth.drape.drop();
+        cloth = null;
+        return;
+      }
       // Holding still before letting go means stop, not spin.
       const model = this.places[this.index].model;
       if (this.opened && model) {
@@ -315,7 +383,7 @@ export class Stage {
       place.holder.visible = Math.abs(d) < (this.opened ? 1.6 : 3.2);
       if (place.model && place.holder.visible) {
         place.holder.rotation.y = angle * 0.6;
-        place.model.step(dt, travel * this.direction * -STEP * 2.2, this.calm);
+        place.model.step(dt, travel * this.direction * -STEP * 2.2, this.calm, Math.abs(d) < 1.2);
       }
     });
 
@@ -323,7 +391,8 @@ export class Stage {
     const tan = Math.tan((this.camera.fov * Math.PI) / 360);
     const tall = portrait ? 2.75 : 2.28;
     const wide = portrait ? 1.75 : 2.9;
-    const distance = Math.max(tall / (2 * tan), wide / (2 * tan * this.camera.aspect)) * (1 + this.openness * (portrait ? 0.5 : -0.03));
+    const covered = portrait ? Math.max(0.235, (this.panel + 66) / (2 * this.canvas.clientHeight) - 0.03) : 0;
+    const distance = Math.max(tall / (2 * tan), wide / (2 * tan * this.camera.aspect)) * (1 + this.openness * (portrait ? 0.5 + (covered - 0.235) * 4 : this.places[this.index].gown.train ? 0.12 : -0.03));
     const height = portrait ? 0.86 : 0.93;
     this.camera.position.set(0, height + 0.22, distance);
     this.camera.lookAt(0, height, 0);
@@ -332,7 +401,7 @@ export class Stage {
 
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const aside = portrait ? 0 : -this.direction * 0.16 * this.openness;
-    const raise = portrait ? 0.235 * this.openness : 0;
+    const raise = portrait ? covered * this.openness : this.places[this.index].gown.train ? 0.035 * this.openness : 0;
     this.camera.setViewOffset(w, h, aside * w, raise * h, w, h);
     this.renderer.render(this.scene, this.camera);
   }

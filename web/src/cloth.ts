@@ -278,7 +278,7 @@ const gaza: Draw = (front, back, sleeve) => {
   const brown = '#8E3D48';
   for (const cloth of [front, back]) {
     cloth.pair(15, 0, 4, SIZE, fuchsia);
-    cloth.shape([[32, 22], [35.5, 22], [47, SIZE], [43, SIZE]], fuchsia);
+    cloth.shape([[30, 22], [33, 22], [41.5, SIZE], [38, SIZE]], fuchsia);
     cloth.weave();
     // Two parallel bands with cypress, on a Majdalawi ground.
     cloth.stitchPair(25.5, 42, 3.6, 92, (i, j) => {

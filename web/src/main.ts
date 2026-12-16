@@ -56,6 +56,11 @@ const linked = gowns.findIndex((gown) => gown.id === location.hash.slice(1));
 let index = Math.max(0, linked);
 let opened = false;
 let stage: Stage | null = null;
+const lifted = { train: false, veil: false };
+/** The hint leaves for good once the visitor has turned a gown. */
+let hinted = memory.read('hinted', false);
+/** Opening a gown adds a step to the browser history, so the phone's back button closes it. */
+let stepped = false;
 
 const current = () => gowns[index];
 const lookOf = (gown: Gown) => looks.get(gown.id)!;
@@ -106,7 +111,10 @@ function drawText() {
   stage?.setDirection(lang === 'ar');
 }
 
-const drawPicksCount = () => ($('picks-open').textContent = picks.length ? `${t('saved')} (${picks.length})` : t('saved'));
+function drawPicksCount() {
+  $('picks-open').hidden = !picks.length;
+  $('picks-open').textContent = `${t('saved')} (${picks.length})`;
+}
 
 function go(next: number) {
   const target = Math.max(0, Math.min(gowns.length - 1, next));
@@ -114,6 +122,7 @@ function go(next: number) {
   else {
     index = target;
     drawFocus();
+    if (opened) showGown();
   }
 }
 
@@ -122,21 +131,23 @@ function cityFacts(id: string) {
   const city = CITIES[id];
   const row = (label: TextKey, value: Bi) => `<div><dt>${t(label)}</dt><dd>${say(value)}</dd></div>`;
   const source = (item: { label: Bi; url: string }) => `<li><a href="${item.url}" target="_blank" rel="noopener">${say(item.label)}</a></li>`;
-  return `<dl class="facts">${row('cloth', city.cloth)}${row('cut', city.shape)}${row('embroidery', city.work)}${row('motifs', city.motifs)}</dl>
-    <details class="sources"><summary>${t('sources')}</summary><ul>${source(city.piece)}${source(city.also)}</ul><p>${t(city.piece.url.includes('catalogit') ? 'drawn' : 'drawnPlain')}</p></details>`;
+  return `<dl class="facts">${row('cloth', city.cloth)}${row('embroidery', city.work)}</dl>
+    <details class="sources"><summary>${t('more')}</summary><dl class="facts">${row('cut', city.shape)}${row('motifs', city.motifs)}</dl>
+      <h3>${t('sources')}</h3><ul>${source(city.piece)}${source(city.also)}</ul><p>${t(city.piece.url.includes('catalogit') ? 'drawn' : 'drawnPlain')}</p></details>`;
 }
+
+const BACK = '<svg class="flip" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" /></svg>';
+const HEART = '<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z" /></svg>';
 
 function drawTailor() {
   const gown = current();
   const look = lookOf(gown);
   const isPick = picks.some((pick) => pick.id === gown.id && pick.color === look.color && pick.fabric === look.fabric && pick.veil === look.veil);
-  const price = gown.price
-    ? `${gown.price.amount.toLocaleString('en-US')} ${escape(say(gown.price.symbol))}`
-    : t('priceLater');
+  drawLifts();
   $('tailor').dataset.kind = gown.city ? 'city' : 'gown';
   $('tailor').innerHTML = `
     <div class="head">
-      <button class="quiet" type="button" data-do="close">${t('back')}</button>
+      <button class="back" type="button" data-do="close">${BACK}${t('back')}</button>
       <h2 tabindex="-1">${escape(say(gown.name))}</h2>
     </div>
     <p class="line">${say(gown.line)}</p>
@@ -157,11 +168,37 @@ function drawTailor() {
         </div>
       </fieldset>` : ''}
     </div>`}
-    ${gown.city && !gown.price ? '' : `<dl class="price"><dt>${t('price')}</dt><dd>${price}</dd></dl>`}
+    ${gown.price ? `<dl class="price"><dt>${t('price')}</dt><dd>${gown.price.amount.toLocaleString('en-US')} ${escape(say(gown.price.symbol))}</dd></dl>` : ''}
     <div class="acts">
       <button class="solid" type="button" data-do="book">${t('book')}</button>
-      <button class="quiet" type="button" data-do="pick">${isPick ? t('unsave') : t('save')}</button>
+      <button class="round heart" type="button" data-do="pick" aria-pressed="${isPick}" aria-label="${t('save')}" title="${isPick ? t('unsave') : t('save')}">${HEART}</button>
     </div>`;
+}
+
+/** Lift buttons do the same as holding the cloth, for keyboards and small screens. */
+function drawLifts() {
+  const gown = current();
+  const worn = { train: opened && !!stage && !!gown.train, veil: opened && !!stage && !!gown.veil && lookOf(gown).veil };
+  for (const part of ['train', 'veil'] as const) {
+    if (!worn[part]) lifted[part] = false;
+    const button = $(`lift-${part}`);
+    button.hidden = !worn[part];
+    button.setAttribute('aria-pressed', String(lifted[part]));
+    button.textContent = t(part === 'train' ? (lifted.train ? 'lowerTrain' : 'liftTrain') : lifted.veil ? 'lowerVeil' : 'liftVeil');
+  }
+  $('hint').hidden = !opened || !stage || hinted;
+  $('hint').textContent = t(worn.train ? 'liftHint' : 'spinHint');
+}
+function learned() {
+  if (hinted) return;
+  hinted = true;
+  memory.write('hinted', true);
+  $('hint').hidden = true;
+}
+function setLift(part: 'train' | 'veil', on: boolean) {
+  lifted[part] = on;
+  stage?.raise(part, on);
+  drawLifts();
 }
 
 function dress() {
@@ -170,20 +207,49 @@ function dress() {
   stage?.dress(gown.colors[look.color].hex, look.fabric, look.veil).catch(() => notice(t('loadError')));
 }
 
-function setOpen(next: boolean) {
+/** Shows the gown in view in the open panel, also when moving from one to the next. */
+function showGown() {
+  lifted.train = lifted.veil = false;
+  history.replaceState(null, '', `#${current().id}`);
+  drawTailor();
+  dress();
+}
+
+function setOpen(next: boolean, byBrowser = false) {
+  if (next === opened) return;
+  if (next && !byBrowser) {
+    history.pushState(null, '', `#${current().id}`);
+    stepped = true;
+  } else if (!next && !byBrowser) {
+    if (stepped) history.back();
+    else history.replaceState(null, '', location.pathname);
+  }
+  if (!next) stepped = false;
   opened = next;
   document.body.dataset.view = next ? 'open' : 'browse';
   $('tailor').hidden = !next;
-  $('spin').hidden = !next || !stage;
   stage?.setOpen(next);
-  history.replaceState(null, '', next ? `#${current().id}` : location.pathname);
   if (next) {
-    drawTailor();
+    showGown();
     $('tailor').querySelector('h2')!.focus({ preventScroll: true });
   } else {
+    drawLifts();
     $('open').focus({ preventScroll: true });
   }
 }
+
+window.addEventListener('popstate', () => {
+  const at = gowns.findIndex((gown) => gown.id === location.hash.slice(1));
+  if (at < 0) return setOpen(false, true);
+  if (at !== index) {
+    index = at;
+    go(at);
+    drawFocus();
+  }
+  if (opened) return showGown();
+  setOpen(true, true);
+  stepped = true;
+});
 
 $('tailor').addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest('button');
@@ -216,11 +282,11 @@ const CLOSE = () => `<button class="x" type="button" data-do="close" aria-label=
 
 function drawPicks() {
   $('picks').innerHTML = `<div class="sheet"><header><h2>${t('saved')}</h2>${CLOSE()}</header>
-    ${picks.length === 0 ? `<p>${t('savedEmpty')}</p>` : `<ul class="picks">${picks.map((pick, i) => {
+    <ul class="picks">${picks.map((pick, i) => {
       const gown = gowns.find((candidate) => candidate.id === pick.id)!;
       return `<li><button class="open" type="button" data-pick="${i}"><span class="dot" style="--c:${gown.colors[pick.color].hex}"></span><span><strong>${escape(say(gown.name))}</strong>${describe(gown, pick)}</span></button>
         <button class="quiet" type="button" data-remove="${i}" aria-label="${t('remove')} ${escape(say(gown.name))}">${t('remove')}</button></li>`;
-    }).join('')}</ul>`}</div>`;
+    }).join('')}</ul></div>`;
 }
 
 $('picks-open').addEventListener('click', () => {
@@ -236,6 +302,7 @@ $('picks').addEventListener('click', (event) => {
     drawPicksCount();
     drawPicks();
     if (opened) drawTailor();
+    if (!picks.length) $<HTMLDialogElement>('picks').close();
   }
   if (button?.dataset.pick) {
     const { id, ...look } = picks[Number(button.dataset.pick)];
@@ -244,8 +311,8 @@ $('picks').addEventListener('click', (event) => {
     stage?.go(index);
     drawFocus();
     $<HTMLDialogElement>('picks').close();
-    setOpen(true);
-    dress();
+    if (opened) showGown();
+    else setOpen(true);
   }
 });
 
@@ -261,7 +328,6 @@ function openBooking() {
     <label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" /><span class="error" data-for="name" hidden></span></label>
     <label class="field">${t('phone')}<input name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" /><span class="error" data-for="phone" hidden></span></label>
     <label class="field"><span>${t('date')} <small>(${t('optional')})</small></span><input name="date" type="date" min="${today}" /></label>
-    <label class="field"><span>${t('note')} <small>(${t('optional')})</small></span><textarea name="note" maxlength="500"></textarea></label>
     <p class="error" role="alert" data-for="form" hidden></p>
     <button class="solid">${t('send')}</button>
     <p class="fine">${t('privacy')}</p>
@@ -304,7 +370,7 @@ $('booking').addEventListener('submit', async (event) => {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        gownId: gown.id, name: value('name'), phone, eventDate: value('date') || undefined, note: value('note') || undefined, veil: look.veil,
+        gownId: gown.id, name: value('name'), phone, eventDate: value('date') || undefined, veil: look.veil,
         // Staff read these in the admin panel, which is Arabic first.
         color: gown.colors[look.color].name.ar, fabric: FABRICS.find((f) => f.id === look.fabric)!.name.ar,
       }),
@@ -340,7 +406,8 @@ document.querySelector('.logo')!.addEventListener('click', (event) => {
 $('prev').addEventListener('click', () => go((stage?.index ?? index) - 1));
 $('next').addEventListener('click', () => go((stage?.index ?? index) + 1));
 $('open').addEventListener('click', () => setOpen(true));
-$('twirl').addEventListener('click', () => stage?.twirl());
+$('lift-train').addEventListener('click', () => setLift('train', !lifted.train));
+$('lift-veil').addEventListener('click', () => setLift('veil', !lifted.veil));
 $('lang').addEventListener('click', () => {
   lang = lang === 'ar' ? 'en' : 'ar';
   memory.write('lang', lang);
@@ -349,19 +416,37 @@ $('lang').addEventListener('click', () => {
 window.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape' && opened) return setOpen(false);
-  if (opened || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || (event.target as HTMLElement).closest('[role=radiogroup], nav')) return;
   const forward = (event.key === 'ArrowRight') === (lang === 'en');
   go((stage?.index ?? index) + (forward ? 1 : -1));
 });
+
+// On phones the controls sit right above the panel, whatever its height.
+new ResizeObserver(() => {
+  const height = $('tailor').offsetHeight;
+  if (!height) return;
+  document.body.style.setProperty('--panel', `${height}px`);
+  if (stage) stage.panel = height;
+}).observe($('tailor'));
 
 drawText();
 try {
   stage = new Stage($<HTMLCanvasElement>('stage'), gowns, {
     focus: (next) => {
+      const same = index === next;
       index = next;
       drawFocus();
+      if (!opened || same) return;
+      showGown();
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) $('tailor').animate([{ opacity: 0 }, { opacity: 1 }], 260);
     },
+    turned: learned,
     open: () => setOpen(true),
+    grabbed: () => {
+      lifted.train = lifted.veil = false;
+      learned();
+      drawLifts();
+    },
     failed: (gown) => gown.id === current().id && notice(t('loadError')),
   });
   stage.setDirection(lang === 'ar');
@@ -373,4 +458,4 @@ try {
   notice(t('noWebgl'));
 }
 $('curtain').classList.add('gone');
-if (linked >= 0) setOpen(true);
+if (linked >= 0) setOpen(true, true);
