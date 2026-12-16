@@ -1,5 +1,5 @@
 import {
-  CalendarCheck, CalendarDays, CreditCard, Globe, LayoutDashboard, LogOut, Shirt, Sparkles, Store, Tags, Upload, Users,
+  CalendarCheck, CalendarDays, CreditCard, Globe, LayoutDashboard, LogOut, Settings, Shirt, Sparkles, Store, Tags, Upload, Users,
 } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -7,18 +7,18 @@ import { api, setSignedOutHandler, type ApiFailure } from './api';
 import { I18nProvider, useI18n } from './i18n';
 import { Customers, Payments, Pricing } from './pages/Business';
 import { Import, Occasions, Stores } from './pages/Catalog';
-import { Fittings, Gowns } from './pages/Gowns';
 import { Overview } from './pages/Overview';
 import { Products } from './pages/Products';
+import { Items, Reservations, Shop } from './pages/Rentals';
 import './styles.css';
 
 const PAGES = [
-  ['overview', LayoutDashboard], ['fittings', CalendarCheck], ['gowns', Sparkles], ['products', Shirt], ['import', Upload], ['stores', Store], ['occasions', CalendarDays],
+  ['overview', LayoutDashboard], ['reservations', CalendarCheck], ['items', Sparkles], ['shop', Settings], ['products', Shirt], ['import', Upload], ['stores', Store], ['occasions', CalendarDays],
   ['pricing', Tags], ['customers', Users], ['payments', CreditCard],
 ] as const;
 
 /** What a shop needs when it runs the website without the mobile app. */
-const SITE_PAGES: string[] = ['fittings', 'gowns'];
+const SITE_PAGES: string[] = ['reservations', 'items', 'shop'];
 
 type PageKey = (typeof PAGES)[number][0];
 
@@ -71,13 +71,13 @@ function App() {
 
   const enter = () => api('/me').then((me) => {
     setSiteOnly(me.siteOnly);
-    if (me.siteOnly) setPage('fittings');
+    if (me.siteOnly) setPage('reservations');
     setSignedIn(true);
   }, () => setSignedIn(false));
 
   const countWaiting = useCallback(() => {
     // A failed check is simply tried again at the next one.
-    api('/fittings/new').then(({ count }) => setWaiting(count), () => {});
+    api('/reservations/new').then(({ count }) => setWaiting(count), () => {});
   }, []);
 
   useEffect(() => {
@@ -116,7 +116,7 @@ function App() {
         {PAGES.filter(([key]) => !siteOnly || SITE_PAGES.includes(key)).map(([key, Icon]) => (
           <button key={key} className={`nav${page === key ? ' active' : ''}`} aria-current={page === key ? 'page' : undefined} onClick={() => go(key)}>
             <Icon size={18} aria-hidden />{t(key)}
-            {key === 'fittings' && waiting > 0 && <span className="count" aria-label={t('waiting', { n: waiting })}>{waiting}</span>}
+            {key === 'reservations' && waiting > 0 && <span className="count" aria-label={t('waiting', { n: waiting })}>{waiting}</span>}
           </button>
         ))}
         <div className="spacer" />
@@ -126,8 +126,9 @@ function App() {
       <main className="main">
         {page === 'overview' && <Overview go={go} />}
         {page === 'products' && <Products key={productStatus ?? ''} initialStatus={productStatus} />}
-        {page === 'fittings' && <Fittings waiting={waiting} onChange={countWaiting} />}
-        {page === 'gowns' && <Gowns />}
+        {page === 'reservations' && <Reservations waiting={waiting} onChange={countWaiting} />}
+        {page === 'items' && <Items />}
+        {page === 'shop' && <Shop />}
         {page === 'import' && <Import />}
         {page === 'stores' && <Stores />}
         {page === 'occasions' && <Occasions />}

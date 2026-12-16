@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -11,8 +11,8 @@ import { ApiError, type AppContext } from './context.ts';
 import { accountRoutes } from './routes/account.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { catalogRoutes } from './routes/catalog.ts';
-import { gownRoutes } from './routes/gowns.ts';
 import { paymentRoutes } from './routes/payments.ts';
+import { rentalRoutes } from './routes/rentals.ts';
 import { sharePage } from './routes/share.ts';
 
 const ADMIN_DIST = join(import.meta.dirname, '..', '..', 'admin', 'dist');
@@ -35,7 +35,9 @@ export async function buildApp(ctx: AppContext) {
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-        imgSrc: ["'self'", 'https:', 'data:'],
+        // blob: lets the admin panel read a chosen video and preview its pictures on the device.
+        imgSrc: ["'self'", 'https:', 'data:', 'blob:'],
+        mediaSrc: ["'self'", 'blob:'],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -69,8 +71,15 @@ export async function buildApp(ctx: AppContext) {
     catalogRoutes(app, ctx);
     paymentRoutes(app, ctx);
   }
-  gownRoutes(app, ctx);
+  rentalRoutes(app, ctx);
   adminRoutes(app, ctx);
+
+  // Pictures of the stock. A new upload gets a new folder, so they can be kept for good.
+  mkdirSync(ctx.config.mediaDir, { recursive: true });
+  await app.register(fastifyStatic, {
+    root: ctx.config.mediaDir, prefix: '/media/', decorateReply: false, index: false, list: false,
+    maxAge: '365d', immutable: true,
+  });
 
   // The admin panel is a static build. Unknown /admin paths load the app shell.
   const hasAdminBuild = existsSync(join(ADMIN_DIST, 'index.html'));

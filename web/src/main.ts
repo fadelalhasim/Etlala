@@ -1,16 +1,35 @@
 import '@fontsource/aref-ruqaa/arabic-700.css';
-import '@fontsource/aref-ruqaa/latin-700.css';
 import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
-import { COLLECTIONS, FABRICS, GOWNS, TEXT, type Bi, type FabricId, type Gown, type Lang, type TextKey } from './data';
-import { CITIES } from './heritage';
 import { COUNTRIES, fullNumber, hereCode } from './countries';
-import { PHONE, Stage } from './stage';
+import { Spin } from './spin';
 
-interface Look { color: number; fabric: FabricId; veil: boolean }
-interface Pick extends Look { id: string }
+interface Shop { name: string; whatsapp: string; address: string; rentDays: number; currency: { code: string; symbol: string } }
+interface Item {
+  id: string;
+  kind: string;
+  name: string;
+  about: string | null;
+  sizes: string | null;
+  rent: number | null;
+  sale: number | null;
+  deposit: number | null;
+  frames: number;
+  media: string;
+  held: { from: string; to: string }[];
+}
+type Ask = 'rent' | 'buy' | 'fitting';
+
+const KINDS: Record<string, string> = { wedding: 'زفاف', engagement: 'خطوبة', henna: 'حنّاء', evening: 'سهرة', suit: 'بدل', kids: 'أطفال' };
+const ASK: Record<Ask, { title: string; button: string }> = {
+  rent: { title: 'حجز للإيجار', button: 'احجزي للإيجار' },
+  buy: { title: 'طلب شراء', button: 'اطلبي للشراء' },
+  fitting: { title: 'موعد قياس', button: 'موعد قياس' },
+};
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+const LATIN = (text: string) => text.replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
 
 /** Storage can be blocked in private windows. The site works without it. */
 const memory = {
@@ -28,53 +47,29 @@ const memory = {
   },
 };
 
-const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+const getJson = async <T>(url: string): Promise<T> => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json() as Promise<T>;
+};
 
-/** A shared link carries the gown and the choices made for it: ?gown=lujain&color=ivory&fabric=satin&veil=1 */
-const shared = new URLSearchParams(location.search);
-let lang: Lang = memory.read<string>('lang', shared.get('lang') ?? 'ar') === 'en' ? 'en' : 'ar';
-const t = (key: TextKey) => TEXT[lang][key];
-const say = (text: Bi) => text[lang];
-
-/** Prices and hidden gowns come from the admin panel. Without the server, every gown shows unpriced. */
-async function availableGowns(): Promise<Gown[]> {
-  try {
-    const response = await fetch('/v1/gowns', { signal: AbortSignal.timeout(4000) });
-    if (!response.ok) return GOWNS;
-    const { gowns } = (await response.json()) as { gowns: { id: string; name: Bi; price: Gown['price'] }[] };
-    const merged = gowns.flatMap((row) => {
-      const gown = GOWNS.find((candidate) => candidate.id === row.id);
-      return gown ? [{ ...gown, name: row.name, price: row.price }] : [];
-    });
-    return merged.length ? merged : GOWNS;
-  } catch {
-    return GOWNS;
-  }
-}
-
-const gowns = await availableGowns();
-const looks = new Map<string, Look>(gowns.map((gown) => [gown.id, { color: 0, fabric: gown.fabric, veil: false }]));
-let picks = memory.read<Pick[]>('picks', []).filter((pick) => looks.has(pick.id));
-const linked = gowns.findIndex((gown) => gown.id === (location.hash.slice(1) || shared.get('gown')));
-if (linked >= 0 && !gowns[linked].city) {
-  const look = looks.get(gowns[linked].id)!;
-  look.color = Math.max(0, gowns[linked].colors.findIndex((color) => color.id === shared.get('color')));
-  look.fabric = FABRICS.find((fabric) => fabric.id === shared.get('fabric'))?.id ?? look.fabric;
-  look.veil = !!gowns[linked].veil && shared.get('veil') === '1';
-}
-let index = Math.max(0, linked);
-let opened = false;
-let stage: Stage | null = null;
-const lifted = { train: false, veil: false };
-/** The hint leaves for good once the visitor has turned a gown. */
-let hinted = memory.read('hinted', false);
-/** Opening a gown adds a step to the browser history, so the phone's back button closes it. */
+const [shop, { items }] = await Promise.all([getJson<Shop>('/v1/shop'), getJson<{ items: Item[] }>('/v1/items')]);
+let kind = '';
+let spin: Spin | null = null;
+let shown: Item | null = null;
+/** Opening a piece adds a step to the browser history, so the phone's back button closes it. */
 let stepped = false;
 
-const current = () => gowns[index];
-const lookOf = (gown: Gown) => looks.get(gown.id)!;
-const describe = (gown: Gown, look: Look) =>
-  gown.city ? t('cityDress') : [say(gown.colors[look.color].name), say(FABRICS.find((f) => f.id === look.fabric)!.name), look.veil ? t('veilOn') : ''].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
+const money = (amount: number) => `${amount.toLocaleString('en-US')} ${shop.currency.symbol}`;
+const dayName = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('ar-u-nu-latn', { day: 'numeric', month: 'long' });
+const addDays = (date: string, days: number) => {
+  const next = new Date(`${date}T12:00:00`);
+  next.setDate(next.getDate() + days);
+  return next.toLocaleDateString('en-CA');
+};
+const today = () => new Date().toLocaleDateString('en-CA');
+const sizesOf = (item: Item) => (item.sizes ?? '').split(/[,،\s]+/).map((size) => size.trim()).filter(Boolean);
+const chatTo = (text: string) => (shop.whatsapp ? `https://wa.me/${shop.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(text)}` : '');
 
 function notice(text: string) {
   document.querySelector('.notice')?.remove();
@@ -83,448 +78,256 @@ function notice(text: string) {
   box.setAttribute('role', 'alert');
   box.textContent = text;
   document.body.append(box);
-  setTimeout(() => box.remove(), 6000);
+  setTimeout(() => box.remove(), 5000);
 }
 
-/** Makes long names smaller, so the gown does not hide their last letters. */
-function fitName() {
-  const name = $('name');
-  name.style.fontSize = '';
-  const phone = matchMedia(PHONE).matches;
-  const edge = parseFloat(getComputedStyle(document.querySelector('.bar')!).paddingLeft);
-  const room = phone ? innerWidth - edge * 2 : innerWidth / 2 - edge - innerHeight * 0.24;
-  const range = document.createRange();
-  range.selectNodeContents(name);
-  const { width } = range.getBoundingClientRect();
-  if (width > room) name.style.fontSize = `${(parseFloat(getComputedStyle(name).fontSize) * Math.max(0.45, room / width)).toFixed(1)}px`;
-}
-window.addEventListener('resize', fitName);
-
-// Browsing ---------------------------------------------------------------------
-function drawFocus() {
-  const gown = current();
-  $('name').textContent = say(gown.name);
-  fitName();
-  $('about-name').textContent = say(gown.name);
-  $('line').textContent = say(gown.line);
-  $<HTMLButtonElement>('prev').disabled = index === 0;
-  $<HTMLButtonElement>('next').disabled = index === gowns.length - 1;
-  for (const tab of $('tabs').children) tab.setAttribute('aria-current', String((tab as HTMLElement).dataset.id === gown.collection));
-  const cities = $('cities');
-  cities.hidden = gown.collection !== 'heritage';
-  for (const item of cities.children) {
-    const on = (item as HTMLElement).dataset.id === gown.id;
-    item.setAttribute('aria-current', String(on));
-    if (on && !cities.hidden) cities.scrollTo({ left: (item as HTMLElement).offsetLeft - cities.clientWidth / 2 + (item as HTMLElement).offsetWidth / 2, behavior: 'smooth' });
-  }
+// The list ----------------------------------------------------------------------
+function drawList() {
+  const kinds = Object.keys(KINDS).filter((key) => items.some((item) => item.kind === key));
+  $('kinds').hidden = kinds.length < 2;
+  $('kinds').innerHTML = ['', ...kinds].map((key) => `<button type="button" data-kind="${key}" aria-pressed="${key === kind}">${key ? KINDS[key] : 'الكل'}</button>`).join('');
+  const list = items.filter((item) => !kind || item.kind === kind);
+  $('empty').hidden = list.length > 0;
+  $('grid').innerHTML = list.map((item) => `<li><a class="card" href="?item=${item.id}" data-item="${item.id}">
+    <img src="${item.media}0.jpg" alt="" loading="lazy" decoding="async" />
+    <strong>${escape(item.name)}</strong>
+    <span>${item.rent ? `إيجار ${money(item.rent)}` : item.sale ? `${money(item.sale)}` : KINDS[item.kind]}</span>
+  </a></li>`).join('');
 }
 
-function drawText() {
-  document.documentElement.lang = lang;
-  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
-  document.title = t('title');
-  document.querySelectorAll<HTMLElement>('[data-t]').forEach((element) => (element.textContent = t(element.dataset.t as TextKey)));
-  document.querySelectorAll<HTMLElement>('[data-label]').forEach((element) => element.setAttribute('aria-label', t(element.dataset.label as TextKey)));
-  $('lang').lang = lang === 'ar' ? 'en' : 'ar';
-  $('tabs').innerHTML = COLLECTIONS.filter((item) => gowns.some((gown) => gown.collection === item.id))
-    .map((item) => `<button type="button" data-id="${item.id}">${say(item.name)}</button>`).join('');
-  $('cities').innerHTML = gowns.filter((gown) => gown.city).map((gown) => `<button type="button" data-id="${gown.id}">${escape(say(gown.name))}</button>`).join('');
-  drawPicksCount();
-  drawFocus();
-  if (opened) drawTailor();
-  stage?.setDirection(lang === 'ar');
-}
+$('kinds').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (!button) return;
+  kind = button.dataset.kind ?? '';
+  drawList();
+});
+$('grid').addEventListener('click', (event) => {
+  const link = (event.target as HTMLElement).closest<HTMLElement>('[data-item]');
+  if (!link || event.metaKey || event.ctrlKey) return;
+  event.preventDefault();
+  open(items.find((item) => item.id === link.dataset.item)!);
+});
 
-function drawPicksCount() {
-  $('picks-open').hidden = !picks.length;
-  $('picks-open').textContent = `${t('saved')} (${picks.length})`;
-}
+// One piece ---------------------------------------------------------------------
+const SHARE = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4.5M8 8l4-4 4 4M6 12v7.5h12V12" /></svg>';
+const BACK = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7.5 4 6 6-6 6" /></svg>';
 
-function go(next: number) {
-  const target = Math.max(0, Math.min(gowns.length - 1, next));
-  if (stage) stage.go(target);
-  else {
-    index = target;
-    drawFocus();
-    if (opened) showGown();
-  }
-}
-
-// Opened gown ------------------------------------------------------------------
-function cityFacts(id: string) {
-  const city = CITIES[id];
-  const row = (label: TextKey, value: Bi) => `<div><dt>${t(label)}</dt><dd>${say(value)}</dd></div>`;
-  const source = (item: { label: Bi; url: string }) => `<li><a href="${item.url}" target="_blank" rel="noopener">${say(item.label)}</a></li>`;
-  return `<dl class="facts">${row('cloth', city.cloth)}${row('embroidery', city.work)}</dl>
-    <details class="sources"><summary>${t('more')}</summary><dl class="facts">${row('cut', city.shape)}${row('motifs', city.motifs)}</dl>
-      <h3>${t('sources')}</h3><ul>${source(city.piece)}${source(city.also)}</ul><p>${t(city.piece.url.includes('catalogit') ? 'drawn' : 'drawnPlain')}</p></details>`;
-}
-
-const SHARE = '<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4.5M8 8l4-4 4 4M6 12v7.5h12V12" /></svg>';
-const BACK = '<svg class="flip" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" /></svg>';
-const HEART = '<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z" /></svg>';
-
-function drawTailor() {
-  const gown = current();
-  const look = lookOf(gown);
-  const isPick = picks.some((pick) => pick.id === gown.id && pick.color === look.color && pick.fabric === look.fabric && pick.veil === look.veil);
-  drawLifts();
-  $('tailor').dataset.kind = gown.city ? 'city' : 'gown';
-  $('tailor').innerHTML = `
-    <div class="head">
-      <button class="back" type="button" data-do="close">${BACK}${t('back')}</button>
-      <h2 tabindex="-1">${escape(say(gown.name))}</h2>
-    </div>
-    <p class="line">${say(gown.line)}</p>
-    ${gown.city ? cityFacts(gown.city) : `<fieldset role="radiogroup" aria-label="${t('color')}"><legend>${t('color')}</legend>
-      <div class="swatches">
-        ${gown.colors.map((swatch, i) => `<button type="button" class="swatch" role="radio" aria-checked="${i === look.color}" aria-label="${say(swatch.name)}" style="--c:${swatch.hex}" data-color="${i}"></button>`).join('')}
-        <output>${say(gown.colors[look.color].name)}</output>
-      </div>
-    </fieldset>
-    <div class="two">
-      <fieldset role="radiogroup" aria-label="${t('fabric')}"><legend>${t('fabric')}</legend>
-        <div class="choice">${FABRICS.map((fabric) => `<button type="button" role="radio" aria-checked="${fabric.id === look.fabric}" data-fabric="${fabric.id}">${say(fabric.name)}</button>`).join('')}</div>
-      </fieldset>
-      ${gown.veil ? `<fieldset role="radiogroup" aria-label="${t('veil')}"><legend>${t('veil')}</legend>
-        <div class="choice">
-          <button type="button" role="radio" aria-checked="${look.veil}" data-veil="1">${t('veilOn')}</button>
-          <button type="button" role="radio" aria-checked="${!look.veil}" data-veil="0">${t('veilOff')}</button>
-        </div>
-      </fieldset>` : ''}
-    </div>`}
-    ${gown.price ? `<dl class="price"><dt>${t('price')}</dt><dd>${gown.price.amount.toLocaleString('en-US')} ${escape(say(gown.price.symbol))}</dd></dl>` : ''}
-    <div class="acts">
-      <button class="solid" type="button" data-do="book">${t('book')}</button>
-      <button class="round heart" type="button" data-do="pick" aria-pressed="${isPick}" aria-label="${t('save')}" title="${isPick ? t('unsave') : t('save')}">${HEART}</button>
-      <button class="round share" type="button" data-do="share" aria-label="${t('share')}" title="${t('share')}">${SHARE}</button>
-    </div>`;
-}
-
-/** Lift buttons do the same as holding the cloth, for keyboards and small screens. */
-function drawLifts() {
-  const gown = current();
-  const worn = { train: opened && !!stage && !!gown.train, veil: opened && !!stage && !!gown.veil && lookOf(gown).veil };
-  for (const part of ['train', 'veil'] as const) {
-    if (!worn[part]) lifted[part] = false;
-    const button = $(`lift-${part}`);
-    button.hidden = !worn[part];
-    button.setAttribute('aria-pressed', String(lifted[part]));
-    button.textContent = t(part === 'train' ? (lifted.train ? 'lowerTrain' : 'liftTrain') : lifted.veil ? 'lowerVeil' : 'liftVeil');
-  }
-  $('hint').hidden = !opened || !stage || hinted;
-  $('hint').textContent = t(worn.train ? 'liftHint' : 'spinHint');
-}
-function learned() {
-  if (hinted) return;
-  hinted = true;
-  memory.write('hinted', true);
-  $('hint').hidden = true;
-}
-function setLift(part: 'train' | 'veil', on: boolean) {
-  lifted[part] = on;
-  stage?.raise(part, on);
-  drawLifts();
-}
-
-function dress() {
-  const gown = current();
-  const look = lookOf(gown);
-  stage?.dress(gown.colors[look.color].hex, look.fabric, look.veil).catch(() => notice(t('loadError')));
-}
-
-/** Shows the gown in view in the open panel, also when moving from one to the next. */
-function showGown() {
-  lifted.train = lifted.veil = false;
-  history.replaceState(null, '', `${location.pathname}#${current().id}`);
-  drawTailor();
-  dress();
-}
-
-function setOpen(next: boolean, byBrowser = false) {
-  if (next === opened) return;
-  if (next && !byBrowser) {
-    history.pushState(null, '', `${location.pathname}#${current().id}`);
+function open(item: Item, byBrowser = false) {
+  shown = item;
+  if (!byBrowser) {
+    history.pushState(null, '', `?item=${item.id}`);
     stepped = true;
-  } else if (!next && !byBrowser) {
+  }
+  document.title = `${item.name} | ${shop.name}`;
+  const asks = (['rent', 'buy', 'fitting'] as Ask[]).filter((ask) => ask === 'fitting' || (ask === 'rent' ? item.rent : item.sale));
+  const prices = [
+    item.rent && ['الإيجار', money(item.rent)],
+    item.sale && ['البيع', money(item.sale)],
+    item.deposit && ['التأمين', money(item.deposit)],
+  ].filter(Boolean) as string[][];
+  const sizes = sizesOf(item);
+  const piece = $('piece');
+  piece.innerHTML = `
+    <div class="view">
+      <button class="back" type="button" data-do="close">${BACK}رجوع</button>
+      <div class="stage" id="stage"></div>
+      <p class="tip" id="tip">اسحبي لتدوير القطعة، والمسي للتكبير</p>
+    </div>
+    <div class="info">
+      <p class="kind">${KINDS[item.kind]}</p>
+      <h1 id="piece-name" tabindex="-1">${escape(item.name)}</h1>
+      ${prices.length ? `<dl class="prices">${prices.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
+      ${sizes.length ? `<p class="sizes"><span>المقاسات</span>${sizes.map((size) => `<b>${escape(size)}</b>`).join('')}</p>` : ''}
+      ${item.about ? `<p class="about">${escape(item.about)}</p>` : ''}
+      ${item.held.length ? `<p class="held">محجوزة: ${item.held.map((range) => range.from === range.to ? dayName(range.from) : `${dayName(range.from)} – ${dayName(range.to)}`).join('، ')}</p>` : ''}
+      <div class="acts">
+        ${asks.map((ask, i) => `<button class="${i === 0 ? 'solid' : 'line'}" type="button" data-ask="${ask}">${ASK[ask].button}</button>`).join('')}
+        <button class="round" type="button" data-do="share" aria-label="مشاركة" title="مشاركة">${SHARE}</button>
+      </div>
+      ${shop.address ? `<p class="where">${escape(shop.address)}</p>` : ''}
+    </div>`;
+  piece.hidden = false;
+  document.body.dataset.view = 'piece';
+  scrollTo({ top: 0 });
+  spin?.destroy();
+  spin = new Spin($('stage'), item.media, item.frames, `${item.name}، صور من كل الجهات`);
+  spin.onZoom = (zoomed) => ($('tip').textContent = zoomed ? 'اسحبي للتنقل، والمسي للرجوع' : 'اسحبي لتدوير القطعة، والمسي للتكبير');
+  if (item.frames > 1) setTimeout(() => spin?.hint(), 500);
+  else $('tip').hidden = true;
+  $('piece-name').focus({ preventScroll: true });
+}
+
+function close(byBrowser = false) {
+  if (!shown) return;
+  const id = shown.id;
+  shown = null;
+  spin?.destroy();
+  spin = null;
+  $('piece').hidden = true;
+  delete document.body.dataset.view;
+  document.title = shop.name;
+  if (!byBrowser) {
     if (stepped) history.back();
     else history.replaceState(null, '', location.pathname);
   }
-  if (!next) stepped = false;
-  opened = next;
-  document.body.dataset.view = next ? 'open' : 'browse';
-  $('tailor').hidden = !next;
-  stage?.setOpen(next);
-  if (next) {
-    showGown();
-    $('tailor').querySelector('h2')!.focus({ preventScroll: true });
-  } else {
-    drawLifts();
-    $('open').focus({ preventScroll: true });
-  }
+  stepped = false;
+  document.querySelector<HTMLElement>(`[data-item="${id}"]`)?.focus({ preventScroll: true });
 }
+
+$('piece').addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest('button');
+  if (!button || !shown) return;
+  if (button.dataset.do === 'close') close();
+  if (button.dataset.do === 'share') void share(shown);
+  if (button.dataset.ask) openBooking(shown, button.dataset.ask as Ask);
+});
 
 window.addEventListener('popstate', () => {
-  const at = gowns.findIndex((gown) => gown.id === location.hash.slice(1));
-  if (at < 0) return setOpen(false, true);
-  if (at !== index) {
-    index = at;
-    go(at);
-    drawFocus();
-  }
-  if (opened) return showGown();
-  setOpen(true, true);
-  stepped = true;
+  const item = items.find((candidate) => candidate.id === new URLSearchParams(location.search).get('item'));
+  if (item) open(item, true);
+  else close(true);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && shown && !document.querySelector('dialog[open]')) close();
 });
 
-$('tailor').addEventListener('click', (event) => {
-  const button = (event.target as HTMLElement).closest('button');
-  if (!button) return;
-  const { color, fabric, veil, do: action } = button.dataset;
-  const look = lookOf(current());
-  if (action === 'close') return setOpen(false);
-  if (action === 'book') return openBooking();
-  if (action === 'share') return void share();
-  if (action === 'pick') togglePick();
-  if (color) look.color = Number(color);
-  if (fabric) look.fabric = fabric as FabricId;
-  if (veil) look.veil = veil === '1';
-  const again = color ? `[data-color="${color}"]` : fabric ? `[data-fabric="${fabric}"]` : veil ? `[data-veil="${veil}"]` : '[data-do="pick"]';
-  drawTailor();
-  $('tailor').querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
-  if (!action) dress();
-});
-
-// Sharing ---------------------------------------------------------------------
-async function share() {
-  const gown = current();
-  const look = lookOf(gown);
-  const link = new URL(location.pathname, location.origin);
-  link.searchParams.set('gown', gown.id);
-  if (!gown.city) {
-    link.searchParams.set('color', gown.colors[look.color].id);
-    link.searchParams.set('fabric', look.fabric);
-    if (look.veil) link.searchParams.set('veil', '1');
-  }
-  if (lang === 'en') link.searchParams.set('lang', 'en');
+async function share(item: Item) {
+  const link = new URL(`/?item=${item.id}`, location.origin).href;
   // Phones open their own list of chats. Computers copy the link.
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-    return navigator.share({ title: say(gown.name), url: link.href }).catch(() => {});
+    return navigator.share({ title: item.name, url: link }).catch(() => {});
   }
   try {
-    await navigator.clipboard.writeText(link.href);
-    notice(t('copied'));
+    await navigator.clipboard.writeText(link);
+    notice('نُسخ الرابط');
   } catch {
-    // Without permission to copy, the link is shown ready to be copied by hand.
-    prompt(t('share'), link.href);
+    prompt('الرابط', link);
   }
 }
 
-// Saved picks ------------------------------------------------------------------
-function togglePick() {
-  const gown = current();
-  const look = lookOf(gown);
-  const same = (pick: Pick) => pick.id === gown.id && pick.color === look.color && pick.fabric === look.fabric && pick.veil === look.veil;
-  picks = picks.some(same) ? picks.filter((pick) => !same(pick)) : [...picks, { id: gown.id, ...look }];
-  memory.write('picks', picks);
-  drawPicksCount();
-}
+// Booking -----------------------------------------------------------------------
+const CLOSE = '<button class="x" type="button" data-do="close" aria-label="إغلاق"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg></button>';
+let asking: { item: Item; ask: Ask } | null = null;
 
-const CLOSE = () => `<button class="x" type="button" data-do="close" aria-label="${t('close')}"><svg width="20" height="20" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m4 4 12 12M16 4 4 16" /></svg></button>`;
+const overlaps = (item: Item, from: string, to: string) => item.held.some((range) => range.from <= to && range.to >= from);
 
-function drawPicks() {
-  $('picks').innerHTML = `<div class="sheet"><header><h2>${t('saved')}</h2>${CLOSE()}</header>
-    <ul class="picks">${picks.map((pick, i) => {
-      const gown = gowns.find((candidate) => candidate.id === pick.id)!;
-      return `<li><button class="open" type="button" data-pick="${i}"><span class="dot" style="--c:${gown.colors[pick.color].hex}"></span><span><strong>${escape(say(gown.name))}</strong>${describe(gown, pick)}</span></button>
-        <button class="quiet" type="button" data-remove="${i}" aria-label="${t('remove')} ${escape(say(gown.name))}">${t('remove')}</button></li>`;
-    }).join('')}</ul></div>`;
-}
-
-$('picks-open').addEventListener('click', () => {
-  drawPicks();
-  $<HTMLDialogElement>('picks').showModal();
-});
-$('picks').addEventListener('click', (event) => {
-  const button = (event.target as HTMLElement).closest('button');
-  if (event.target === $('picks') || button?.dataset.do === 'close') return $<HTMLDialogElement>('picks').close();
-  if (button?.dataset.remove) {
-    picks.splice(Number(button.dataset.remove), 1);
-    memory.write('picks', picks);
-    drawPicksCount();
-    drawPicks();
-    if (opened) drawTailor();
-    if (!picks.length) $<HTMLDialogElement>('picks').close();
-  }
-  if (button?.dataset.pick) {
-    const { id, ...look } = picks[Number(button.dataset.pick)];
-    looks.set(id, look);
-    index = gowns.findIndex((gown) => gown.id === id);
-    stage?.go(index);
-    drawFocus();
-    $<HTMLDialogElement>('picks').close();
-    if (opened) showGown();
-    else setOpen(true);
-  }
-});
-
-// Booking ------------------------------------------------------------------------
-function openBooking() {
-  const gown = current();
-  const details = describe(gown, lookOf(gown));
+function openBooking(item: Item, ask: Ask) {
+  asking = { item, ask };
   const dialog = $<HTMLDialogElement>('booking');
   const code = memory.read('code', hereCode());
-  const today = new Date().toLocaleDateString('en-CA');
+  const sizes = sizesOf(item);
+  const dateField = ask === 'rent'
+    ? `<div class="two">
+        <label class="field">الاستلام<input name="from" type="date" min="${today()}" required /></label>
+        <label class="field">الإرجاع<input name="to" type="date" min="${today()}" required /></label>
+      </div><span class="error" data-for="from" hidden></span>`
+    : ask === 'fitting'
+      ? `<label class="field"><span>اليوم المناسب <small>(اختياري)</small></span><input name="from" type="date" min="${today()}" /></label>`
+      : '';
   dialog.innerHTML = `<form class="sheet" novalidate>
-    <header><h2>${t('bookTitle')}</h2>${CLOSE()}</header>
-    <p>${escape(t('bookFor').replace('{gown}', say(gown.name)).replace('{details}', details))}</p>
-    <label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" /><span class="error" data-for="name" hidden></span></label>
-    <div class="field"><label for="phone">${t('phone')}</label>
+    <header><h2>${ASK[ask].title}</h2>${CLOSE}</header>
+    <p>${escape(item.name)}${ask === 'rent' && item.rent ? ` · ${money(item.rent)}` : ask === 'buy' && item.sale ? ` · ${money(item.sale)}` : ''}</p>
+    <label class="field">الاسم<input name="name" autocomplete="name" maxlength="80" /><span class="error" data-for="name" hidden></span></label>
+    <div class="field"><label for="phone">رقم الهاتف</label>
       <div class="dial">
-        <select name="code" aria-label="${t('country')}">${COUNTRIES.map((item) => `<option value="${item.code}" ${item.code === code ? 'selected' : ''}>${say(item.name)} \u2066+${item.code}\u2069</option>`).join('')}</select>
+        <select name="code" aria-label="الدولة">${COUNTRIES.map((country) => `<option value="${country.code}" ${country.code === code ? 'selected' : ''}>${country.name.ar} \u2066+${country.code}\u2069</option>`).join('')}</select>
         <input id="phone" name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" />
       </div><span class="error" data-for="phone" hidden></span></div>
-    <label class="field"><span>${t('date')} <small>(${t('optional')})</small></span><input name="date" type="date" min="${today}" /></label>
+    ${dateField}
+    ${sizes.length > 1 ? `<label class="field">المقاس<select name="size"><option value="">لم أحدد بعد</option>${sizes.map((size) => `<option>${escape(size)}</option>`).join('')}</select></label>` : ''}
     <p class="error" role="alert" data-for="form" hidden></p>
-    <button class="solid">${t('send')}</button>
-    <p class="fine">${t('privacy')}</p>
+    <button class="solid">إرسال</button>
+    <p class="fine">يصل طلبك إلى المحل ويتواصلون معك لتأكيده. لا يُدفع شيء الآن.</p>
   </form>`;
   dialog.showModal();
   dialog.querySelector<HTMLInputElement>('[name=name]')!.focus();
 }
 
-const LATIN = (text: string) => text.replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)));
-
-$('booking').addEventListener('click', (event) => {
+const booking = $<HTMLDialogElement>('booking');
+booking.addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest('button');
-  if (event.target === $('booking') || button?.dataset.do === 'close') $<HTMLDialogElement>('booking').close();
+  if (event.target === booking || button?.dataset.do === 'close') booking.close();
 });
-// A mistake is marked until the visitor starts to correct it.
-$('booking').addEventListener('input', (event) => {
+booking.addEventListener('input', (event) => {
   const field = event.target as HTMLInputElement;
-  const name = field.name === 'code' ? 'phone' : field.name;
-  const box = $('booking').querySelector<HTMLElement>(`[data-for="${name}"]`);
-  if (!box || box.hidden) return;
-  box.hidden = true;
-  $('booking').querySelector(`[name="${name}"]`)?.setAttribute('aria-invalid', 'false');
+  // Picking up the dress sets its usual return day.
+  if (field.name === 'from' && asking?.ask === 'rent' && field.value) {
+    const to = booking.querySelector<HTMLInputElement>('[name=to]')!;
+    to.min = field.value;
+    if (!to.value || to.value < field.value) to.value = addDays(field.value, shop.rentDays - 1);
+  }
+  const name = field.name === 'code' ? 'phone' : field.name === 'to' ? 'from' : field.name;
+  const box = booking.querySelector<HTMLElement>(`[data-for="${name}"]`);
+  if (box && !box.hidden) {
+    box.hidden = true;
+    booking.querySelector(`[name="${name}"]`)?.setAttribute('aria-invalid', 'false');
+  }
 });
-$('booking').addEventListener('submit', async (event) => {
+booking.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (!asking) return;
+  const { item, ask } = asking;
   const form = event.target as HTMLFormElement;
-  const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement).value.trim();
-  const typed = LATIN(value('phone'));
-  const phone = fullNumber(typed, value('code'));
+  const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
   const show = (name: string, text: string | null) => {
     const box = form.querySelector<HTMLElement>(`[data-for=${name}]`)!;
     box.hidden = !text;
     box.textContent = text;
     (form.elements.namedItem(name) as HTMLElement | null)?.setAttribute('aria-invalid', String(!!text));
   };
+  const typed = LATIN(value('phone'));
+  const phone = fullNumber(typed, value('code'));
   const badName = !value('name');
   const badPhone = !/^\+?[0-9 ()-]{7,20}$/.test(typed) || typed.replace(/\D/g, '').length < 7 || phone.length > 16;
-  show('name', badName ? t('nameError') : null);
-  show('phone', badPhone ? t('phoneError') : null);
+  let badDates: string | null = null;
+  if (ask === 'rent') {
+    const from = value('from');
+    const to = value('to');
+    if (!from || !to) badDates = 'اختاري يوم الاستلام ويوم الإرجاع';
+    else if (to < from) badDates = 'يوم الإرجاع قبل يوم الاستلام';
+    else if (overlaps(item, from, to)) badDates = 'القطعة محجوزة في بعض هذه الأيام، اختاري أيامًا أخرى';
+    show('from', badDates);
+  }
+  show('name', badName ? 'اكتبي الاسم' : null);
+  show('phone', badPhone ? 'تأكدي من رقم الهاتف' : null);
   show('form', null);
-  if (badName || badPhone) return (form.elements.namedItem(badName ? 'name' : 'phone') as HTMLElement).focus();
+  if (badName || badPhone || badDates) return (form.elements.namedItem(badName ? 'name' : badPhone ? 'phone' : 'from') as HTMLElement).focus();
 
-  const gown = current();
-  const look = lookOf(gown);
   const button = form.querySelector<HTMLButtonElement>('.solid')!;
   button.disabled = true;
-  button.textContent = t('sending');
+  button.textContent = 'جارٍ الإرسال…';
   try {
-    const response = await fetch('/v1/fittings', {
+    const response = await fetch('/v1/reservations', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        gownId: gown.id, name: value('name'), phone, eventDate: value('date') || undefined, veil: look.veil,
-        // Staff read these in the admin panel, which is Arabic first.
-        color: gown.colors[look.color].name.ar, fabric: FABRICS.find((f) => f.id === look.fabric)!.name.ar,
+        itemId: item.id, kind: ask, name: value('name'), phone,
+        from: value('from') || undefined, to: ask === 'rent' ? value('to') : undefined, size: value('size') || undefined,
       }),
     });
     if (!response.ok) throw response.status;
     memory.write('code', value('code'));
-    $('booking').innerHTML = `<div class="sheet"><header><h2 tabindex="-1">${t('sent')}</h2>${CLOSE()}</header><p>${t('sentBody')}</p><button class="solid" type="button" data-do="close">${t('close')}</button></div>`;
-    $('booking').querySelector('h2')!.focus();
+    const when = ask === 'rent' ? ` من ${dayName(value('from'))} إلى ${dayName(value('to'))}` : '';
+    const chat = chatTo(`مرحبًا، أرسلت طلب ${ASK[ask].title} لـ«${item.name}»${when}. الاسم: ${value('name')}`);
+    booking.innerHTML = `<div class="sheet"><header><h2 tabindex="-1">وصل طلبك</h2>${CLOSE}</header>
+      <p>سيتواصل معك المحل قريبًا لتأكيده.</p>
+      ${chat ? `<a class="solid" href="${chat}" target="_blank" rel="noopener">تابعي على واتساب</a>` : ''}
+      <button class="line" type="button" data-do="close">إغلاق</button></div>`;
+    booking.querySelector('h2')!.focus();
   } catch (status) {
-    show('form', status === 429 ? t('rateError') : t('sendError'));
+    show('form', status === 409 ? 'القطعة محجوزة في بعض هذه الأيام، اختاري أيامًا أخرى'
+      : status === 429 ? 'محاولات كثيرة، حاولي بعد دقيقة' : 'تعذر الإرسال، حاولي مرة أخرى');
     button.disabled = false;
-    button.textContent = t('send');
+    button.textContent = 'إرسال';
   }
 });
 
-// Page controls ------------------------------------------------------------------
-$('tabs').addEventListener('click', (event) => {
-  const id = (event.target as HTMLElement).closest('button')?.dataset.id;
-  if (!id) return;
-  if (opened) setOpen(false);
-  go(gowns.findIndex((gown) => gown.collection === id));
-});
-$('cities').addEventListener('click', (event) => {
-  const id = (event.target as HTMLElement).closest('button')?.dataset.id;
-  if (!id) return;
-  if (opened) setOpen(false);
-  go(gowns.findIndex((gown) => gown.id === id));
-});
-document.querySelector('.logo')!.addEventListener('click', (event) => {
-  event.preventDefault();
-  if (opened) setOpen(false);
-  go(0);
-});
-$('prev').addEventListener('click', () => go((stage?.index ?? index) - 1));
-$('next').addEventListener('click', () => go((stage?.index ?? index) + 1));
-$('open').addEventListener('click', () => setOpen(true));
-$('lift-train').addEventListener('click', () => setLift('train', !lifted.train));
-$('lift-veil').addEventListener('click', () => setLift('veil', !lifted.veil));
-$('lang').addEventListener('click', () => {
-  lang = lang === 'ar' ? 'en' : 'ar';
-  memory.write('lang', lang);
-  drawText();
-});
-window.addEventListener('keydown', (event) => {
-  if (document.querySelector('dialog[open]')) return;
-  if (event.key === 'Escape' && opened) return setOpen(false);
-  if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || (event.target as HTMLElement).closest('[role=radiogroup], nav')) return;
-  const forward = (event.key === 'ArrowRight') === (lang === 'en');
-  go((stage?.index ?? index) + (forward ? 1 : -1));
-});
-
-// On phones the controls sit right above the panel, whatever its height.
-new ResizeObserver(() => {
-  const height = $('tailor').offsetHeight;
-  if (!height) return;
-  document.body.style.setProperty('--panel', `${height}px`);
-  if (stage) stage.panel = height;
-}).observe($('tailor'));
-
-drawText();
-try {
-  stage = new Stage($<HTMLCanvasElement>('stage'), gowns, {
-    focus: (next) => {
-      const same = index === next;
-      index = next;
-      drawFocus();
-      if (!opened || same) return;
-      showGown();
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) $('tailor').animate([{ opacity: 0 }, { opacity: 1 }], 260);
-    },
-    turned: learned,
-    open: () => setOpen(true),
-    grabbed: () => {
-      lifted.train = lifted.veil = false;
-      learned();
-      drawLifts();
-    },
-    failed: (gown) => gown.id === current().id && notice(t('loadError')),
-  });
-  stage.setDirection(lang === 'ar');
-  stage.go(index, true);
-  await Promise.all([stage.loadAll(index), document.fonts.load('700 100px "Aref Ruqaa"', 'إطلالة')]).catch(() => {});
-} catch (error) {
-  console.error(error);
-  stage = null;
-  notice(t('noWebgl'));
-}
-fitName();
-$('curtain').classList.add('gone');
-if (linked >= 0) setOpen(true, true);
+// Start -------------------------------------------------------------------------
+$('logo').textContent = shop.name;
+document.title = shop.name;
+const chat = chatTo('مرحبًا، عندي سؤال');
+$('chat').hidden = !chat;
+$<HTMLAnchorElement>('chat').href = chat;
+drawList();
+const linked = items.find((item) => item.id === new URLSearchParams(location.search).get('item'));
+if (linked) open(linked, true);

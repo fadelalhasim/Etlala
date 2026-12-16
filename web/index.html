@@ -3,46 +3,23 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>إطلالة: فساتين أفراح وسهرة ثلاثية الأبعاد</title>
-    <meta name="description" content="فساتين زفاف وخطوبة وحنّاء وسهرة بمجسّمات تدور بين يديك. اختاري اللون والقماش واحجزي موعد قياس." />
     <!--share-->
-    <meta name="theme-color" content="#b4c8ae" />
+    <meta name="description" content="فساتين وبدل للإيجار والبيع. شاهديها من كل الجهات واحجزيها لموعدك." />
+    <meta name="theme-color" content="#f7f2ea" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
-  <body data-view="browse">
-    <div class="name" aria-hidden="true"><h1 id="name"></h1></div>
-    <canvas id="stage" tabindex="-1" aria-hidden="true"></canvas>
-
+  <body>
     <header class="bar">
-      <a class="logo" href="#" data-t="brand"></a>
-      <nav class="tabs" id="tabs" data-label="collections"></nav>
-      <div class="tools">
-        <button id="picks-open" type="button"></button>
-        <button id="lang" type="button" data-t="switchLang"></button>
-      </div>
+      <a class="logo" id="logo" href="/"></a>
+      <a class="chat" id="chat" target="_blank" rel="noopener" hidden>واتساب</a>
     </header>
-
-    <nav class="cities" id="cities" data-label="cities" hidden></nav>
-
+    <nav class="kinds" id="kinds" aria-label="الأقسام"></nav>
     <main>
-      <section class="about" aria-live="polite">
-        <h2 class="sr" id="about-name"></h2>
-        <p id="line"></p>
-        <button class="solid" id="open" type="button" data-t="open"></button>
-      </section>
-      <section class="tailor" id="tailor" hidden></section>
-      <div class="controls">
-        <p id="hint" hidden></p>
-        <button class="solid" id="lift-train" type="button" hidden></button>
-        <button class="solid" id="lift-veil" type="button" hidden></button>
-        <button class="round" id="prev" type="button" data-label="previous"><svg class="flip" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" /></svg></button>
-        <button class="round" id="next" type="button" data-label="next"><svg class="flip" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7.5 4 6 6-6 6" /></svg></button>
-      </div>
+      <ul class="grid" id="grid" aria-live="polite"></ul>
+      <p class="empty" id="empty" hidden>لا توجد قطع معروضة بعد.</p>
     </main>
-
+    <section class="piece" id="piece" hidden aria-labelledby="piece-name"></section>
     <dialog id="booking"></dialog>
-    <dialog id="picks"></dialog>
-    <div class="curtain" id="curtain"><p data-t="loading"></p></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

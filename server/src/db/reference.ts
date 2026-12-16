@@ -31,32 +31,6 @@ const PACKS = [
   ['pack_15', '15 إطلالة', '15 looks', 15, 24.99],
 ] as const;
 
-/** The 3D website's gowns. Ids match the models in web/public/models. */
-const GOWNS = [
-  ['lujain', 'wedding', 'لُجين', 'Lujain'],
-  ['yasmin', 'wedding', 'ياسمين', 'Yasmin'],
-  ['nada', 'wedding', 'ندى', 'Nada'],
-  ['joori', 'engagement', 'جوري', 'Joori'],
-  ['ghaim', 'engagement', 'غيم', 'Ghaim'],
-  ['canaan', 'henna', 'كنعان', 'Canaan'],
-  ['henna', 'henna', 'زيتونة', 'Zaytouna'],
-  ['layl', 'evening', 'ليل', 'Layl'],
-  ['toot', 'evening', 'توت', 'Toot'],
-  ['thobe-gaza', 'heritage', 'غزة', 'Gaza'],
-  ['thobe-majdal', 'heritage', 'المجدل', 'Al-Majdal'],
-  ['thobe-isdud', 'heritage', 'أسدود', 'Isdud'],
-  ['thobe-dajan', 'heritage', 'بيت دجن', 'Beit Dajan'],
-  ['thobe-ramla', 'heritage', 'الرملة', 'Ramla'],
-  ['thobe-quds', 'heritage', 'القدس', 'Jerusalem'],
-  ['thobe-ramallah', 'heritage', 'رام الله', 'Ramallah'],
-  ['thobe-bethlehem', 'heritage', 'بيت لحم', 'Bethlehem'],
-  ['thobe-khalil', 'heritage', 'الخليل', 'Hebron'],
-  ['thobe-beersheba', 'heritage', 'بئر السبع', 'Beersheba'],
-  ['thobe-jericho', 'heritage', 'أريحا', 'Jericho'],
-  ['thobe-nablus', 'heritage', 'نابلس', 'Nablus'],
-  ['thobe-jalil', 'heritage', 'الجليل', 'Galilee'],
-] as const;
-
 /** Rounds a converted price to a tidy figure in that currency. */
 function tidyPrice(amount: number, decimals: number): number {
   const rounded = amount >= 50 ? Math.round(amount) : amount >= 5 ? Math.round(amount * 2) / 2 : Math.ceil(amount * 10) / 10;
@@ -87,13 +61,6 @@ export function seedReference(db: Db) {
           id, code, tidyPrice(usd / rate, decimals),
         );
       }
-    });
-    GOWNS.forEach(([id, collection, nameAr, nameEn], index) => {
-      db.run(
-        `INSERT INTO gowns (id, collection, name_ar, name_en, sort) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET sort = excluded.sort`,
-        id, collection, nameAr, nameEn, index,
-      );
     });
     db.run(`INSERT OR IGNORE INTO settings (key, value) VALUES ('free_credits', '1')`);
   });

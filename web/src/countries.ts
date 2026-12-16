@@ -1,4 +1,5 @@
-import type { Bi } from './data';
+/** A text in both languages. */
+export interface Bi { ar: string; en: string }
 
 /** Dial codes offered with the phone field, and the time zones that choose one for the visitor. */
 export const COUNTRIES: { code: string; name: Bi; zones: string[] }[] = [

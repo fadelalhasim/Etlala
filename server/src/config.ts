@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export interface Config {
   env: 'development' | 'production' | 'test';
@@ -7,6 +9,8 @@ export interface Config {
   port: number;
   host: string;
   dbPath: string;
+  /** Pictures of the shop's stock. Back it up with the database. */
+  mediaDir: string;
   /** Public base URL of this server, used for payment redirects and image links. */
   publicUrl: string;
   /** Where the web build of the app lives. Payment returns may only go here. */
@@ -47,13 +51,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const production = mode === 'production';
   const siteOnly = env.SITE_ONLY === '1';
   const port = Number(env.PORT ?? 4000);
+  const dbPath = env.DB_PATH ?? 'data/app.db';
 
   const config: Config = {
     env: mode,
     siteOnly,
     port,
     host: env.HOST ?? '0.0.0.0',
-    dbPath: env.DB_PATH ?? 'data/app.db',
+    dbPath,
+    mediaDir: env.MEDIA_DIR ?? (dbPath === ':memory:' ? join(tmpdir(), `etlala-media-${randomBytes(6).toString('hex')}`) : join(dirname(dbPath), 'media')),
     publicUrl: (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
     webAppUrl: (env.WEB_APP_URL ?? 'http://localhost:8081').replace(/\/$/, ''),
     appScheme: env.APP_SCHEME ?? 'looks',
