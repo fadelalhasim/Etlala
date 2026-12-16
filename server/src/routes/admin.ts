@@ -10,6 +10,8 @@ import { DUMMY_HASH, isWebUrl, signToken, verifyPassword, verifyToken } from '..
 import { addCredits } from '../services/credits.ts';
 import { importProducts, syncStoreFeed } from '../services/importer.ts';
 import { rentalAdminRoutes } from './rentals.ts';
+import { shopOwnerRoutes } from './shops.ts';
+import { publicShop, shopById } from '../services/shops.ts';
 
 const COOKIE = 'admin_session';
 const PAGE_SIZE = 50;
@@ -59,15 +61,27 @@ const productSchema = {
   },
 };
 
+const STAFF_PATHS = ['/admin/api/me', '/admin/api/items', '/admin/api/reservations', '/admin/api/shop'];
+
 export function adminRoutes(app: FastifyInstance, ctx: AppContext) {
   const { db, config } = ctx;
 
   const guard = async (request: FastifyRequest) => {
     const token = request.cookies[COOKIE];
     const claims = token ? await verifyToken(token, config.jwtSecret, 'admin') : null;
-    const admin = claims && db.get<{ token_version: number }>('SELECT token_version FROM admins WHERE id = ?', claims.sub);
+    const admin = claims && db.get<{ token_version: number; shop_id: string | null }>('SELECT token_version, shop_id FROM admins WHERE id = ?', claims.sub);
     if (!claims || !admin || admin.token_version !== claims.tv) throw new ApiError(401, 'unauthorized');
     request.adminId = claims.sub;
+    request.isOwner = !admin.shop_id;
+    if (admin.shop_id) {
+      // A shop's staff see their own shop's pages and nothing else.
+      const path = request.url.split('?')[0];
+      if (!STAFF_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) throw new ApiError(403, 'owner_only');
+      request.shopId = admin.shop_id;
+    } else {
+      const picked = request.headers['x-shop-id'];
+      request.shopId = typeof picked === 'string' && shopById(db, picked) ? picked : '';
+    }
   };
 
   // Sign in ------------------------------------------------------------------
@@ -100,11 +114,17 @@ export function adminRoutes(app: FastifyInstance, ctx: AppContext) {
   app.register(async (admin) => {
     admin.addHook('preHandler', guard);
     rentalAdminRoutes(admin, ctx);
+    admin.register(async (owner) => shopOwnerRoutes(owner, ctx));
 
-    admin.get('/admin/api/me', async (request) => ({
-      ...db.get<{ email: string }>('SELECT email FROM admins WHERE id = ?', request.adminId),
-      siteOnly: config.siteOnly,
-    }));
+    admin.get('/admin/api/me', async (request) => {
+      const shop = request.shopId ? shopById(db, request.shopId) : undefined;
+      return {
+        ...db.get<{ email: string }>('SELECT email FROM admins WHERE id = ?', request.adminId),
+        siteOnly: config.siteOnly,
+        owner: request.isOwner,
+        shop: shop ? { id: shop.id, ...publicShop(db, shop), paidUntil: shop.paid_until } : null,
+      };
+    });
 
     admin.get('/admin/api/overview', async () => {
       const count = (sql: string) => db.get<{ n: number }>(sql)!.n;

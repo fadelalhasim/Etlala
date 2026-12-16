@@ -1,21 +1,43 @@
--- A rental shop's own stock, photographed all the way round. Prices are whole amounts
--- in the shop's currency (setting shop_currency) and stay empty until the shop sets them.
-CREATE TABLE items (
-  id            TEXT PRIMARY KEY,
-  kind          TEXT NOT NULL CHECK (kind IN ('wedding', 'engagement', 'henna', 'evening', 'suit', 'kids')),
-  name          TEXT NOT NULL,
-  about         TEXT,
-  sizes         TEXT,
-  rent          INTEGER CHECK (rent > 0),
-  sale          INTEGER CHECK (sale > 0),
-  deposit       INTEGER CHECK (deposit > 0),
-  -- Pictures taken around the item, saved under media/<id>/<version>/.
-  frames        INTEGER NOT NULL DEFAULT 0,
-  version       INTEGER NOT NULL DEFAULT 0,
-  visible       INTEGER NOT NULL DEFAULT 1,
-  sort          INTEGER NOT NULL DEFAULT 0,
-  created_at    TEXT NOT NULL
+-- Rental shops on one platform. Each shop has its own page at /<slug>, its own
+-- staff, stock and requests. The platform owner is an admin with no shop.
+CREATE TABLE shops (
+  id         TEXT PRIMARY KEY,
+  slug       TEXT NOT NULL UNIQUE,
+  name       TEXT NOT NULL,
+  whatsapp   TEXT NOT NULL DEFAULT '',
+  address    TEXT NOT NULL DEFAULT '',
+  -- Where new requests are emailed. Empty means only the admin panel shows them.
+  email      TEXT NOT NULL DEFAULT '',
+  currency   TEXT NOT NULL DEFAULT 'ILS' REFERENCES currencies (code),
+  rent_days  INTEGER NOT NULL DEFAULT 3,
+  -- Switched off by the owner, or past its paid date, the shop's page stops taking requests.
+  active     INTEGER NOT NULL DEFAULT 1,
+  paid_until TEXT,
+  created_at TEXT NOT NULL
 );
+
+ALTER TABLE admins ADD COLUMN shop_id TEXT REFERENCES shops (id) ON DELETE CASCADE;
+
+-- A shop's own stock, photographed all the way round. Prices are whole amounts
+-- in the shop's currency and stay empty until the shop sets them.
+CREATE TABLE items (
+  id         TEXT PRIMARY KEY,
+  shop_id    TEXT NOT NULL REFERENCES shops (id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('wedding', 'engagement', 'henna', 'evening', 'suit', 'kids')),
+  name       TEXT NOT NULL,
+  about      TEXT,
+  sizes      TEXT,
+  rent       INTEGER CHECK (rent > 0),
+  sale       INTEGER CHECK (sale > 0),
+  deposit    INTEGER CHECK (deposit > 0),
+  -- Pictures taken around the item, saved under media/<id>/<version>/.
+  frames     INTEGER NOT NULL DEFAULT 0,
+  version    INTEGER NOT NULL DEFAULT 0,
+  visible    INTEGER NOT NULL DEFAULT 1,
+  sort       INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_items_shop ON items (shop_id, visible);
 
 -- What a customer asks for. A confirmed rental holds the item from pickup to return.
 CREATE TABLE reservations (

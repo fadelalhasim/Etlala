@@ -85,7 +85,7 @@ export function Reservations({ waiting, onChange }: { waiting: number; onChange:
               </div>
               <p>
                 <span className="badge">{t(`ask_${row.kind}` as 'ask_rent')}</span>{' '}
-                <a href={`/?item=${row.item_id}`} target="_blank" rel="noopener" title={t('seeOnSite')}>{row.item_name}</a>
+                <a href={`/${shop.slug}?item=${row.item_id}`} target="_blank" rel="noopener" title={t('seeOnSite')}>{row.item_name}</a>
                 {row.from_date && <> · <b>{when(row)}</b></>}
               </p>
               {(row.size || row.note) && <p className="hint">{[row.size && `${t('size')}: ${row.size}`, row.note].filter(Boolean).join(' · ')}</p>}
@@ -251,13 +251,14 @@ export function Items() {
   const { data: shop } = useResource('/shop');
   const [open, setOpen] = useState<Draft | null>(null);
   if (!data || !shop) return <Loading error={error} />;
-  const symbol = shop.currencies.find((row: any) => row.code === shop.currency)?.symbol_ar ?? shop.currency;
+  const symbol = shop.currency.symbol;
 
   return (
     <>
       <PageHead title={t('items')} hint={t('itemsHint')}>
         <button className="btn primary" onClick={() => setOpen(blank)}><Plus size={16} aria-hidden />{t('addItem')}</button>
       </PageHead>
+      <SiteLink slug={shop.slug} />
       {data.items.length === 0 ? <div className="card empty">{t('noData')}</div> : (
         <ul className="stock">
           {data.items.map((item: any) => (
@@ -276,13 +277,29 @@ export function Items() {
   );
 }
 
+/** The shop's own address, ready to send to customers. */
+function SiteLink({ slug }: { slug: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const url = `${location.origin}/${slug}`;
+  return (
+    <div className="card site-link">
+      <strong>{t('siteLink')}</strong>
+      <a className="mono" dir="ltr" href={url} target="_blank" rel="noopener">{url}</a>
+      <button className="btn small" type="button" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true), () => prompt(t('siteLink'), url))}>
+        {copied ? t('copied') : t('copyLink')}
+      </button>
+    </div>
+  );
+}
+
 export function Shop() {
   const { t, errorText } = useI18n();
   const { data, error, reload } = useResource('/shop');
   const [form, setForm] = useState<any>(null);
   const [state, setState] = useState<string | null>(null);
   useEffect(() => {
-    if (data) setForm({ name: data.name, whatsapp: data.whatsapp, address: data.address, currency: data.currency, rentDays: data.rentDays });
+    if (data) setForm({ name: data.name, whatsapp: data.whatsapp, address: data.address, email: data.email, currency: data.currency.code, rentDays: data.rentDays });
   }, [data]);
   if (!data || !form) return <Loading error={error} />;
 
@@ -302,9 +319,11 @@ export function Shop() {
   return (
     <>
       <PageHead title={t('shop')} hint={t('shopHint')} />
+      <SiteLink slug={data.slug} />
       <form className="card form" onSubmit={save}>
         <Field label={t('shopName')}><input className="input" required maxLength={60} value={form.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label={t('shopWhatsapp')} hint={t('shopWhatsappHint')}><input className="input" dir="ltr" type="tel" value={form.whatsapp} onChange={(e) => set({ whatsapp: e.target.value })} /></Field>
+        <Field label={t('shopEmail')} hint={t('shopEmailHint')}><input className="input" dir="ltr" type="email" maxLength={120} value={form.email} onChange={(e) => set({ email: e.target.value })} /></Field>
         <Field label={t('shopAddress')} wide><input className="input" maxLength={200} value={form.address} onChange={(e) => set({ address: e.target.value })} /></Field>
         <Field label={t('shopCurrency')}>
           <select className="input" value={form.currency} onChange={(e) => set({ currency: e.target.value })}>

@@ -12,6 +12,12 @@ export class ApiFailure extends Error {
 }
 
 let onSignedOut = () => {};
+
+/** The shop the platform owner is working on. Staff are always in their own shop. */
+let pickedShop = '';
+export const pickShop = (id: string) => {
+  pickedShop = id;
+};
 export const setSignedOutHandler = (handler: () => void) => {
   onSignedOut = handler;
 };
@@ -21,7 +27,10 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
   const response = await fetch(`/admin/api${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body && !isForm ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(body && !isForm ? { 'content-type': 'application/json' } : {}),
+      ...(pickedShop ? { 'x-shop-id': pickedShop } : {}),
+    },
     body: isForm ? body : body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await response.json().catch(() => null);

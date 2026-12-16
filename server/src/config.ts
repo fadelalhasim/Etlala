@@ -36,8 +36,6 @@ export interface Config {
     resendApiKey: string;
     from: string;
   };
-  /** Where the shop is told about each new fitting request. Empty means only the admin panel shows it. */
-  bookingEmail: string;
   /** Requests per minute allowed on the sign-in endpoints, per IP. */
   authRateLimit: number;
 }
@@ -82,7 +80,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       resendApiKey: env.RESEND_API_KEY ?? '',
       from: env.MAIL_FROM ?? '',
     },
-    bookingEmail: env.BOOKING_EMAIL?.trim() ?? '',
     authRateLimit: Number(env.AUTH_RATE_LIMIT ?? 20),
   };
 
@@ -101,7 +98,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (!config.publicUrl.startsWith('https://')) problems.push('PUBLIC_URL must use https in production');
     if (config.mail.provider === 'console') {
       if (!siteOnly) problems.push('RESEND_API_KEY is required so password resets can be sent');
-      else if (config.bookingEmail) problems.push('RESEND_API_KEY is required to send fitting requests to BOOKING_EMAIL');
     }
     if (config.mail.provider === 'resend' && !config.mail.from) problems.push('MAIL_FROM is required');
   }

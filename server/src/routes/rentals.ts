@@ -1,18 +1,20 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify';
 import { ApiError, type AppContext } from '../context.ts';
 import { now, type Db } from '../db/index.ts';
 import { currencyMap } from '../lib/money.ts';
+import { isOpen, publicShop, shopById, shopBySlug, today, type ShopRow } from '../services/shops.ts';
 
 export const KINDS = ['wedding', 'engagement', 'henna', 'evening', 'suit', 'kids'] as const;
 const MAX_FRAMES = 72;
 const MAX_FRAME_BYTES = 2 * 1024 * 1024;
-const MAX_RENT_DAYS = 30;
+export const MAX_RENT_DAYS = 30;
 
 interface ItemRow {
   id: string;
+  shop_id: string;
   kind: string;
   name: string;
   about: string | null;
@@ -49,25 +51,6 @@ interface ItemBody {
   visible?: boolean;
 }
 
-/** The shop's own details, set in the admin panel. */
-export const SHOP_FIELDS = ['name', 'whatsapp', 'address', 'currency', 'rentDays'] as const;
-type ShopField = (typeof SHOP_FIELDS)[number];
-
-export function shopSettings(ctx: AppContext) {
-  const rows = ctx.db.all<{ key: string; value: string }>(`SELECT key, value FROM settings WHERE key LIKE 'shop_%'`);
-  const value = (field: ShopField) => rows.find((row) => row.key === `shop_${field}`)?.value;
-  const code = value('currency') ?? 'ILS';
-  const currency = currencyMap(ctx.db).get(code) ?? currencyMap(ctx.db).get('USD')!;
-  return {
-    name: value('name') || ctx.config.brandAr,
-    whatsapp: value('whatsapp') ?? '',
-    address: value('address') ?? '',
-    currency,
-    rentDays: Number(value('rentDays') ?? 3),
-  };
-}
-
-const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** Confirmed rentals that hold this item on any day from `from` to `to`. */
@@ -92,9 +75,9 @@ export const framePath = (mediaDir: string, item: { id: string; version: number 
   join(mediaDir, item.id, String(item.version), `${index}.jpg`);
 
 /** Tells the shop about a new request. A mail problem is logged and never reaches the customer. */
-function tellShop(ctx: AppContext, log: FastifyBaseLogger, item: { name: string }, body: ReservationBody) {
+function tellShop(ctx: AppContext, log: FastifyBaseLogger, shop: ShopRow, item: { name: string }, body: ReservationBody) {
   const { config, mailer } = ctx;
-  if (!config.bookingEmail) return;
+  if (!shop.email) return;
   const what = { rent: 'حجز للإيجار', buy: 'طلب شراء', fitting: 'موعد قياس' }[body.kind];
   const lines = [
     `الاسم: ${body.name.trim()}`,
@@ -106,7 +89,7 @@ function tellShop(ctx: AppContext, log: FastifyBaseLogger, item: { name: string 
     `التفاصيل في لوحة التحكم: ${config.publicUrl}/admin/`,
   ];
   mailer({
-    to: config.bookingEmail,
+    to: shop.email,
     subject: `${what}: ${item.name}`,
     text: lines.filter((line) => typeof line === 'string').join('\n'),
   }).catch((error) => log.error(error, 'The request was saved but its email was not sent'));
@@ -114,20 +97,22 @@ function tellShop(ctx: AppContext, log: FastifyBaseLogger, item: { name: string 
 
 const DATE = { type: 'string', format: 'date' };
 
-/** Public side of the shop's website. */
+/** Public side: each shop's own page. */
 export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
   const { db } = ctx;
+  const findShop = (slug: string) => {
+    const shop = shopBySlug(db, slug);
+    if (!shop) throw new ApiError(404, 'shop_not_found');
+    return shop;
+  };
 
-  app.get('/v1/shop', async () => {
-    const shop = shopSettings(ctx);
-    return {
-      name: shop.name, whatsapp: shop.whatsapp, address: shop.address, rentDays: shop.rentDays,
-      currency: { code: shop.currency.code, symbol: shop.currency.symbol_ar },
-    };
-  });
+  app.get<{ Params: { slug: string } }>('/v1/shops/:slug', async (request) => publicShop(db, findShop(request.params.slug)));
 
-  app.get('/v1/items', async () => {
-    const rows = db.all<ItemRow>('SELECT * FROM items WHERE visible = 1 AND frames > 0 ORDER BY sort, created_at DESC');
+  app.get<{ Params: { slug: string } }>('/v1/shops/:slug/items', async (request) => {
+    const shop = findShop(request.params.slug);
+    // A paused shop shows nothing, so customers are not left booking a closed shop.
+    if (!isOpen(shop)) return { items: [] };
+    const rows = db.all<ItemRow>('SELECT * FROM items WHERE shop_id = ? AND visible = 1 AND frames > 0 ORDER BY sort, created_at DESC', shop.id);
     return {
       items: rows.map((row) => ({
         id: row.id, kind: row.kind, name: row.name, about: row.about, sizes: row.sizes,
@@ -162,8 +147,10 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
     },
     async (request, reply) => {
       const { body } = request;
-      const item = db.get<{ name: string }>('SELECT name FROM items WHERE id = ? AND visible = 1 AND frames > 0', body.itemId);
-      if (!item) throw new ApiError(404, 'item_not_found');
+      const item = db.get<{ name: string; shop_id: string }>('SELECT name, shop_id FROM items WHERE id = ? AND visible = 1 AND frames > 0', body.itemId);
+      const shop = item && shopById(db, item.shop_id);
+      if (!item || !shop) throw new ApiError(404, 'item_not_found');
+      if (!isOpen(shop)) throw new ApiError(403, 'shop_closed');
       let { from, to } = body;
       if (body.kind === 'rent') {
         if (!from || !to || to < from || from < today() || to > addDays(from, MAX_RENT_DAYS)) throw new ApiError(400, 'invalid_dates');
@@ -179,19 +166,26 @@ export function rentalRoutes(app: FastifyInstance, ctx: AppContext) {
         randomUUID(), body.itemId, body.kind, body.name.trim(), body.phone.trim(), from ?? null, to ?? null,
         body.size?.trim() || null, body.note?.trim() || null, now(),
       );
-      tellShop(ctx, request.log, item, { ...body, from, to });
+      tellShop(ctx, request.log, shop, item, { ...body, from, to });
       reply.code(201);
       return { ok: true };
     },
   );
 }
 
-/** Staff side. Registered inside the guarded admin scope. */
+/** The shop whose stock this request works on: the staff member's own, or the one the owner picked. */
+function shopOf(request: FastifyRequest) {
+  if (!request.shopId) throw new ApiError(400, 'no_shop');
+  return request.shopId;
+}
+
+/** Staff side, always inside one shop. Registered inside the guarded admin scope. */
 export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
   const { db, config } = ctx;
   /** Whole amounts in the shop's currency. Nothing or zero means no price. */
   const MONEY = { type: ['integer', 'null'], minimum: 0, maximum: 10_000_000 };
   const price = (amount: number | null | undefined) => amount || null;
+  const text = (value: string | null | undefined) => value?.trim() || null;
   const itemSchema = {
     type: 'object',
     required: ['kind', 'name'],
@@ -207,12 +201,22 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
       visible: { type: 'boolean' },
     },
   };
-  const text = (value: string | null | undefined) => value?.trim() || null;
+  const ownItem = (request: FastifyRequest, id: string) => {
+    const item = db.get<{ id: string; version: number }>('SELECT id, version FROM items WHERE id = ? AND shop_id = ?', id, shopOf(request));
+    if (!item) throw new ApiError(404, 'item_not_found');
+    return item;
+  };
+  const ownReservation = (request: FastifyRequest, id: string) => {
+    const row = db.get<{ id: string; item_id: string; kind: string; from_date: string | null; to_date: string | null }>(
+      'SELECT r.* FROM reservations r JOIN items i ON i.id = r.item_id WHERE r.id = ? AND i.shop_id = ?', id, shopOf(request),
+    );
+    if (!row) throw new ApiError(404, 'reservation_not_found');
+    return row;
+  };
 
-  admin.get('/admin/api/items', async () => ({
-    items: db.all<ItemRow>('SELECT * FROM items ORDER BY sort, created_at DESC').map((row) => ({
-      ...row, media: `/media/${row.id}/${row.version}/`,
-    })),
+  admin.get('/admin/api/items', async (request) => ({
+    items: db.all<ItemRow>('SELECT * FROM items WHERE shop_id = ? ORDER BY sort, created_at DESC', shopOf(request))
+      .map((row) => ({ ...row, media: `/media/${row.id}/${row.version}/` })),
   }));
 
   admin.post<{ Body: ItemBody }>('/admin/api/items', { schema: { body: itemSchema } }, async (request, reply) => {
@@ -220,9 +224,9 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
     // Short, so shared links stay tidy.
     const id = randomBytes(5).toString('hex');
     db.run(
-      `INSERT INTO items (id, kind, name, about, sizes, rent, sale, deposit, visible, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, body.kind, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
+      `INSERT INTO items (id, shop_id, kind, name, about, sizes, rent, sale, deposit, visible, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, shopOf(request), body.kind, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
       body.visible === false ? 0 : 1, now(),
     );
     reply.code(201);
@@ -231,18 +235,17 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
 
   admin.put<{ Params: { id: string }; Body: ItemBody }>('/admin/api/items/:id', { schema: { body: itemSchema } }, async (request) => {
     const { body } = request;
-    const result = db.run(
+    const item = ownItem(request, request.params.id);
+    db.run(
       `UPDATE items SET kind = ?, name = ?, about = ?, sizes = ?, rent = ?, sale = ?, deposit = ?, visible = ? WHERE id = ?`,
       body.kind, body.name.trim(), text(body.about), text(body.sizes), price(body.rent), price(body.sale), price(body.deposit),
-      body.visible === false ? 0 : 1, request.params.id,
+      body.visible === false ? 0 : 1, item.id,
     );
-    if (result.changes === 0) throw new ApiError(404, 'item_not_found');
     return { ok: true };
   });
 
   admin.delete<{ Params: { id: string } }>('/admin/api/items/:id', async (request) => {
-    const item = db.get<{ id: string }>('SELECT id FROM items WHERE id = ?', request.params.id);
-    if (!item) return { ok: true };
+    const item = ownItem(request, request.params.id);
     db.run('DELETE FROM items WHERE id = ?', item.id);
     rmSync(join(config.mediaDir, item.id), { recursive: true, force: true });
     return { ok: true };
@@ -250,8 +253,7 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
 
   /** Replaces the pictures around an item. They arrive in order, as JPEG files. */
   admin.post<{ Params: { id: string } }>('/admin/api/items/:id/frames', async (request) => {
-    const item = db.get<{ id: string; version: number }>('SELECT id, version FROM items WHERE id = ?', request.params.id);
-    if (!item) throw new ApiError(404, 'item_not_found');
+    const item = ownItem(request, request.params.id);
     const next = { id: item.id, version: item.version + 1 };
     const folder = join(config.mediaDir, item.id, String(next.version));
     const staging = `${folder}.part`;
@@ -282,25 +284,23 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
     return { frames: count, media: `/media/${item.id}/${next.version}/` };
   });
 
-  admin.get('/admin/api/reservations', async () => ({
+  admin.get('/admin/api/reservations', async (request) => ({
     reservations: db.all(
-      `SELECT r.*, i.name AS item_name FROM reservations r JOIN items i ON i.id = r.item_id
+      `SELECT r.*, i.name AS item_name FROM reservations r JOIN items i ON i.id = r.item_id WHERE i.shop_id = ?
        ORDER BY r.status = 'new' DESC, r.created_at DESC LIMIT 300`,
+      shopOf(request),
     ),
   }));
 
-  admin.get('/admin/api/reservations/new', async () =>
-    db.get(`SELECT COUNT(*) AS count FROM reservations WHERE status = 'new'`),
+  admin.get('/admin/api/reservations/new', async (request) =>
+    db.get(`SELECT COUNT(*) AS count FROM reservations r JOIN items i ON i.id = r.item_id WHERE i.shop_id = ? AND r.status = 'new'`, shopOf(request)),
   );
 
   admin.put<{ Params: { id: string }; Body: { status: string } }>(
     '/admin/api/reservations/:id',
     { schema: { body: { type: 'object', required: ['status'], properties: { status: { enum: ['new', 'contacted', 'confirmed', 'done', 'cancelled'] } } } } },
     async (request) => {
-      const row = db.get<{ id: string; item_id: string; kind: string; from_date: string | null; to_date: string | null }>(
-        'SELECT * FROM reservations WHERE id = ?', request.params.id,
-      );
-      if (!row) throw new ApiError(404, 'reservation_not_found');
+      const row = ownReservation(request, request.params.id);
       if (request.body.status === 'confirmed' && row.kind === 'rent' && clash(db, row.item_id, row.from_date!, row.to_date!, row.id)) {
         throw new ApiError(409, 'dates_taken');
       }
@@ -310,19 +310,19 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
   );
 
   admin.delete<{ Params: { id: string } }>('/admin/api/reservations/:id', async (request) => {
-    db.run('DELETE FROM reservations WHERE id = ?', request.params.id);
+    db.run('DELETE FROM reservations WHERE id = ?', ownReservation(request, request.params.id).id);
     return { ok: true };
   });
 
-  admin.get('/admin/api/shop', async () => {
-    const shop = shopSettings(ctx);
+  admin.get('/admin/api/shop', async (request) => {
+    const shop = shopById(db, shopOf(request))!;
     return {
-      name: shop.name, whatsapp: shop.whatsapp, address: shop.address, currency: shop.currency.code, rentDays: shop.rentDays,
+      ...publicShop(db, shop), email: shop.email, paidUntil: shop.paid_until, active: shop.active === 1,
       currencies: db.all('SELECT code, name_ar, name_en, symbol_ar FROM currencies WHERE active = 1 ORDER BY code'),
     };
   });
 
-  admin.put<{ Body: { name: string; whatsapp: string; address: string; currency: string; rentDays: number } }>(
+  admin.put<{ Body: { name: string; whatsapp: string; address: string; email: string; currency: string; rentDays: number } }>(
     '/admin/api/shop',
     {
       schema: {
@@ -334,6 +334,7 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
             name: { type: 'string', pattern: '\\S', maxLength: 60 },
             whatsapp: { type: 'string', pattern: '^(\\+?[0-9 ()-]{7,20})?$' },
             address: { type: 'string', maxLength: 200 },
+            email: { anyOf: [{ type: 'string', format: 'email', maxLength: 120 }, { const: '' }] },
             currency: { type: 'string', maxLength: 3 },
             rentDays: { type: 'integer', minimum: 1, maximum: MAX_RENT_DAYS },
           },
@@ -343,10 +344,10 @@ export function rentalAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
     async (request) => {
       const { body } = request;
       if (!currencyMap(db).has(body.currency)) throw new ApiError(400, 'invalid_currency');
-      const save = (key: string, value: string) => db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value);
-      db.tx(() => {
-        for (const field of SHOP_FIELDS) save(`shop_${field}`, String(body[field]).trim());
-      });
+      db.run(
+        'UPDATE shops SET name = ?, whatsapp = ?, address = ?, email = ?, currency = ?, rent_days = ? WHERE id = ?',
+        body.name.trim(), body.whatsapp.trim(), body.address.trim(), (body.email ?? '').trim(), body.currency, body.rentDays, shopOf(request),
+      );
       return { ok: true };
     },
   );

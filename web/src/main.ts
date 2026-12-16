@@ -4,7 +4,7 @@ import './style.css';
 import { COUNTRIES, fullNumber, hereCode } from './countries';
 import { Spin } from './spin';
 
-interface Shop { name: string; whatsapp: string; address: string; rentDays: number; currency: { code: string; symbol: string } }
+interface Shop { slug: string; name: string; whatsapp: string; address: string; rentDays: number; open: boolean; currency: { code: string; symbol: string } }
 interface Item {
   id: string;
   kind: string;
@@ -53,7 +53,26 @@ const getJson = async <T>(url: string): Promise<T> => {
   return response.json() as Promise<T>;
 };
 
-const [shop, { items }] = await Promise.all([getJson<Shop>('/v1/shop'), getJson<{ items: Item[] }>('/v1/items')]);
+/** Every shop lives at /<slug>. */
+const slug = decodeURIComponent(location.pathname.split('/')[1] ?? '').toLowerCase();
+const base = `/${slug}`;
+
+/** Shown instead of a shop: the platform's own page, a missing shop or a paused one. */
+function plainPage(title: string, text: string): never {
+  document.title = title;
+  $('logo').textContent = title;
+  $('logo').removeAttribute('href');
+  $('kinds').hidden = true;
+  $('grid').hidden = true;
+  $('empty').hidden = false;
+  $('empty').textContent = text;
+  throw new Error('no shop');
+}
+
+if (!slug) plainPage('مواقع محلات التأجير', 'موقع لكل محل تأجير فساتين وبدل، يعرض بضاعته من كل الجهات ويستقبل الحجوزات. لزيارة محل افتحي رابطه الخاص.');
+const shop = await getJson<Shop>(`/v1/shops/${encodeURIComponent(slug)}`).catch(() => plainPage('المحل غير موجود', 'تأكدي من الرابط.'));
+if (!shop.open) plainPage(shop.name, 'الموقع متوقف مؤقتًا. تواصلي مع المحل مباشرة.');
+const { items } = await getJson<{ items: Item[] }>(`/v1/shops/${encodeURIComponent(slug)}/items`);
 let kind = '';
 let spin: Spin | null = null;
 let shown: Item | null = null;
@@ -88,7 +107,7 @@ function drawList() {
   $('kinds').innerHTML = ['', ...kinds].map((key) => `<button type="button" data-kind="${key}" aria-pressed="${key === kind}">${key ? KINDS[key] : 'الكل'}</button>`).join('');
   const list = items.filter((item) => !kind || item.kind === kind);
   $('empty').hidden = list.length > 0;
-  $('grid').innerHTML = list.map((item) => `<li><a class="card" href="?item=${item.id}" data-item="${item.id}">
+  $('grid').innerHTML = list.map((item) => `<li><a class="card" href="${base}?item=${item.id}" data-item="${item.id}">
     <img src="${item.media}0.jpg" alt="" loading="lazy" decoding="async" />
     <strong>${escape(item.name)}</strong>
     <span>${item.rent ? `إيجار ${money(item.rent)}` : item.sale ? `${money(item.sale)}` : KINDS[item.kind]}</span>
@@ -115,7 +134,7 @@ const BACK = '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke
 function open(item: Item, byBrowser = false) {
   shown = item;
   if (!byBrowser) {
-    history.pushState(null, '', `?item=${item.id}`);
+    history.pushState(null, '', `${base}?item=${item.id}`);
     stepped = true;
   }
   document.title = `${item.name} | ${shop.name}`;
@@ -192,7 +211,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 async function share(item: Item) {
-  const link = new URL(`/?item=${item.id}`, location.origin).href;
+  const link = new URL(`${base}?item=${item.id}`, location.origin).href;
   // Phones open their own list of chats. Computers copy the link.
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
     return navigator.share({ title: item.name, url: link }).catch(() => {});
@@ -324,6 +343,7 @@ booking.addEventListener('submit', async (event) => {
 
 // Start -------------------------------------------------------------------------
 $('logo').textContent = shop.name;
+$<HTMLAnchorElement>('logo').href = base;
 document.title = shop.name;
 const chat = chatTo('مرحبًا، عندي سؤال');
 $('chat').hidden = !chat;
