@@ -19,6 +19,8 @@ interface Events {
   failed: (gown: Gown) => void;
 }
 
+/** The same rule style.css uses to put the panel under the gown instead of beside it. */
+export const PHONE = '(max-width: 760px) and (max-aspect-ratio: 13/10), (max-aspect-ratio: 85/100)';
 const RADIUS = 5.6;
 const STEP = 0.39;
 /** Gowns kept ready on each side of the one in view. */
@@ -42,11 +44,13 @@ export class Stage {
   panel = 0;
   private focused = -1;
   private fetching = false;
+  private dressing = 0;
   private wall = new Color();
   private direction = -1;
   private last = 0;
   private slow = 0;
   private ratio: number;
+  private phone = matchMedia(PHONE);
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private canvas: HTMLCanvasElement, gowns: Gown[], private events: Events) {
@@ -226,9 +230,17 @@ export class Stage {
   }
 
   async dress(hex: string, fabric: FabricId, veil: boolean) {
+    const turn = ++this.dressing;
     const model = await this.load(this.index);
     model.setLook(hex, fabric);
-    await model.setVeil(veil);
+    if (!veil) model.setVeil(false);
+    // Without a veil this waits for the opening move to end, then gets one ready.
+    if (!veil) await new Promise((resolve) => setTimeout(resolve, 900));
+    // A later choice, or another gown, makes this one out of date.
+    if (turn !== this.dressing) return;
+    await model.prepareVeil();
+    await this.renderer.compileAsync(model.group, this.camera, this.scene).catch(() => {});
+    if (veil && turn === this.dressing) model.setVeil(true);
   }
 
   // Pointer --------------------------------------------------------------------
@@ -373,14 +385,14 @@ export class Stage {
     this.fog.color.copy(this.wall);
     document.documentElement.style.setProperty('--wall', `#${this.wall.getHexString()}`);
 
-    const portrait = this.camera.aspect < 0.85;
+    const portrait = this.phone.matches;
     const spread = STEP * (1 + this.openness * 3) * (portrait ? 1.1 : 1);
     this.places.forEach((place, i) => {
       const d = i - this.at;
-      // Gowns already seen move further off, so they never sit behind the text.
-      const angle = d * spread * (1 + Math.min(1, Math.max(0, -d)) * 0.75) * this.direction;
+      // Gowns already seen leave the view entirely. Faded to the wall's color they would still cover the name.
+      const angle = d * spread * (1 + Math.min(1, Math.max(0, -d)) * 1.5) * this.direction;
       place.holder.position.set(Math.sin(angle) * RADIUS, 0, (Math.cos(angle) - 1) * RADIUS * 0.9);
-      place.holder.visible = Math.abs(d) < (this.opened ? 1.6 : 3.2);
+      place.holder.visible = d > -1.3 && Math.abs(d) < (this.opened ? 1.6 : 3.2);
       if (place.model && place.holder.visible) {
         place.holder.rotation.y = angle * 0.6;
         place.model.step(dt, travel * this.direction * -STEP * 2.2, this.calm, Math.abs(d) < 1.2);
@@ -392,7 +404,9 @@ export class Stage {
     const tall = portrait ? 2.75 : 2.28;
     const wide = portrait ? 1.75 : 2.9;
     const covered = portrait ? Math.max(0.235, (this.panel + 66) / (2 * this.canvas.clientHeight) - 0.03) : 0;
-    const distance = Math.max(tall / (2 * tan), wide / (2 * tan * this.camera.aspect)) * (1 + this.openness * (portrait ? 0.5 + (covered - 0.235) * 4 : this.places[this.index].gown.train ? 0.12 : -0.03));
+    // Short and square screens step back and look up a little, so the name above the gown stays readable.
+    const short = portrait ? Math.max(0, Math.min(1, Math.max((800 - this.canvas.clientHeight) / 200, (this.camera.aspect - 0.6) / 0.25))) * (1 - this.openness) : 0;
+    const distance = Math.max(tall / (2 * tan), wide / (2 * tan * this.camera.aspect)) * (1 + this.openness * (portrait ? 0.5 + (covered - 0.235) * 4 : this.places[this.index].gown.train ? 0.12 : -0.03)) * (1 + short * 0.34);
     const height = portrait ? 0.86 : 0.93;
     this.camera.position.set(0, height + 0.22, distance);
     this.camera.lookAt(0, height, 0);
@@ -401,7 +415,7 @@ export class Stage {
 
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const aside = portrait ? 0 : -this.direction * 0.16 * this.openness;
-    const raise = portrait ? covered * this.openness : this.places[this.index].gown.train ? 0.035 * this.openness : 0;
+    const raise = portrait ? covered * this.openness - short * 0.06 : this.places[this.index].gown.train ? 0.035 * this.openness : 0;
     this.camera.setViewOffset(w, h, aside * w, raise * h, w, h);
     this.renderer.render(this.scene, this.camera);
   }

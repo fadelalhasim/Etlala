@@ -511,29 +511,35 @@ export class GownModel {
     this.sheer?.color.copy(pale);
   }
 
-  async setVeil(on: boolean) {
-    if (on && !this.veil) {
+  /** Builds the veil out of sight, so putting it on later is instant. */
+  async prepareVeil() {
+    if (this.gown.veil && !this.veil) {
       veilPieces ??= loadPieces('veil').catch((error) => { veilPieces = undefined; throw error; });
       const geometry = (await veilPieces).get('veil')!;
+      if (this.veil) return;
       const material = new MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.62, side: DoubleSide, roughness: 0.9, depthWrite: false });
       this.veilCloth = makeVeil(geometry, this.pieces!);
       addMotion(material, this.motion, 0, true, this.veilCloth);
       this.veil = new Mesh(geometry, material);
       this.veil.frustumCulled = false;
       this.veil.renderOrder = 6;
+      this.veil.visible = false;
       this.group.add(this.veil);
     }
+  }
+
+  setVeil(on: boolean) {
     if (this.veil) this.veil.visible = on;
     if (!on) this.veilCloth?.drop();
   }
 
-  /** Advances the turn and lets the skirt catch up, as loose cloth does. */
   /** Turns by itself until this side shows, the short way round. */
   showSide(angle: number) {
     const round = Math.PI * 2;
     this.facing = this.turn + ((((angle - this.turn + Math.PI) % round) + round) % round) - Math.PI;
   }
 
+  /** Advances the turn and lets the skirt catch up, as loose cloth does. */
   step(dt: number, sideways: number, calm: boolean, near = true) {
     const before = this.speed;
     if (this.held) this.facing = undefined;

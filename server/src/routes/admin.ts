@@ -101,9 +101,10 @@ export function adminRoutes(app: FastifyInstance, ctx: AppContext) {
     admin.addHook('preHandler', guard);
     gownAdminRoutes(admin, ctx);
 
-    admin.get('/admin/api/me', async (request) =>
-      db.get('SELECT email FROM admins WHERE id = ?', request.adminId),
-    );
+    admin.get('/admin/api/me', async (request) => ({
+      ...db.get<{ email: string }>('SELECT email FROM admins WHERE id = ?', request.adminId),
+      siteOnly: config.siteOnly,
+    }));
 
     admin.get('/admin/api/overview', async () => {
       const count = (sql: string) => db.get<{ n: number }>(sql)!.n;

@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 
 export interface Config {
   env: 'development' | 'production' | 'test';
+  /** Runs the 3D website and its admin pages alone, without the mobile app's accounts and payments. */
+  siteOnly: boolean;
   port: number;
   host: string;
   dbPath: string;
@@ -30,6 +32,8 @@ export interface Config {
     resendApiKey: string;
     from: string;
   };
+  /** Where the shop is told about each new fitting request. Empty means only the admin panel shows it. */
+  bookingEmail: string;
   /** Requests per minute allowed on the sign-in endpoints, per IP. */
   authRateLimit: number;
 }
@@ -41,10 +45,12 @@ export interface Config {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const mode = (env.NODE_ENV ?? 'development') as Config['env'];
   const production = mode === 'production';
+  const siteOnly = env.SITE_ONLY === '1';
   const port = Number(env.PORT ?? 4000);
 
   const config: Config = {
     env: mode,
+    siteOnly,
     port,
     host: env.HOST ?? '0.0.0.0',
     dbPath: env.DB_PATH ?? 'data/app.db',
@@ -56,7 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     brandAr: env.BRAND_NAME_AR ?? 'إطلالة',
     brandEn: env.BRAND_NAME_EN ?? 'Etlala',
     payment: {
-      provider: (env.PAYMENT_PROVIDER ?? (production ? 'tap' : 'mock')) as 'mock' | 'tap',
+      provider: (siteOnly ? 'mock' : env.PAYMENT_PROVIDER ?? (production ? 'tap' : 'mock')) as 'mock' | 'tap',
       tapSecretKey: env.TAP_SECRET_KEY ?? '',
       tapApiBase: (env.TAP_API_BASE ?? 'https://api.tap.company/v2').replace(/\/$/, ''),
     },
@@ -70,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       resendApiKey: env.RESEND_API_KEY ?? '',
       from: env.MAIL_FROM ?? '',
     },
+    bookingEmail: env.BOOKING_EMAIL?.trim() ?? '',
     authRateLimit: Number(env.AUTH_RATE_LIMIT ?? 20),
   };
 
@@ -81,12 +88,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     problems.push('REVENUECAT_WEBHOOK_AUTH must be at least 24 characters');
   }
   if (production) {
-    if (!config.revenueCat.secretKey) problems.push('REVENUECAT_SECRET_KEY is required: the mobile apps sell through the stores');
+    if (!siteOnly && !config.revenueCat.secretKey) problems.push('REVENUECAT_SECRET_KEY is required: the mobile apps sell through the stores');
     if (config.jwtSecret.length < 32) problems.push('JWT_SECRET must be at least 32 characters');
-    if (config.payment.provider === 'mock') problems.push('The mock payment provider cannot run in production');
+    if (!siteOnly && config.payment.provider === 'mock') problems.push('The mock payment provider cannot run in production');
     if (config.payment.tapSecretKey.startsWith('sk_test_')) problems.push('TAP_SECRET_KEY is a test key');
     if (!config.publicUrl.startsWith('https://')) problems.push('PUBLIC_URL must use https in production');
-    if (config.mail.provider === 'console') problems.push('RESEND_API_KEY is required so password resets can be sent');
+    if (config.mail.provider === 'console') {
+      if (!siteOnly) problems.push('RESEND_API_KEY is required so password resets can be sent');
+      else if (config.bookingEmail) problems.push('RESEND_API_KEY is required to send fitting requests to BOOKING_EMAIL');
+    }
     if (config.mail.provider === 'resend' && !config.mail.from) problems.push('MAIL_FROM is required');
   }
   if (problems.length > 0) throw new Error(`Invalid configuration:\n- ${problems.join('\n- ')}`);

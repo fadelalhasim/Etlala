@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { loadConfig } from '../src/config.ts';
+import { Db } from '../src/db/index.ts';
+import { shareTags } from '../src/routes/share.ts';
+import { backup } from '../src/services/backup.ts';
 import { setup } from './helpers.ts';
 
 const REQUEST = { gownId: 'yasmin', name: 'سارة', phone: '+970 59 000 0000', eventDate: '2027-06-01', color: 'ivory', veil: true };
 
-async function start() {
-  const context = await setup();
+async function start(env: Record<string, string> = {}) {
+  const context = await setup(env);
   const cookie = await context.adminCookie();
   const admin = async (method: string, url: string, payload?: object) => {
     const response = await context.app.inject({ method: method as 'GET', url: `/admin/api${url}`, payload, headers: { cookie } });
@@ -77,8 +84,68 @@ test('adding the city dresses keeps earlier prices and requests', async () => {
   raw.close();
 });
 
+test('the shop is told about a new request, and a mail failure does not lose it', async () => {
+  const { api, admin, ctx } = await start({ BOOKING_EMAIL: 'shop@example.test' });
+  const sent: { to: string; subject: string; text: string }[] = [];
+  ctx.mailer = async (mail) => void sent.push(mail);
+  assert.equal((await api('POST', '/v1/fittings', undefined, REQUEST)).status, 201);
+  assert.equal(sent[0].to, 'shop@example.test');
+  assert.match(sent[0].subject, /ياسمين/);
+  assert.match(sent[0].text, /سارة[^]*\+970 59 000 0000[^]*2027-06-01/);
+  ctx.mailer = async () => { throw new Error('mail is down'); };
+  assert.equal((await api('POST', '/v1/fittings', undefined, REQUEST)).status, 201);
+  assert.equal((await admin('GET', '/fittings/new')).body.count, 2);
+  assert.equal((await api('GET', '/admin/api/fittings/new')).status, 401);
+});
+
+test('the website can run alone, without the app and its payments', async () => {
+  const { api, admin } = await start({ SITE_ONLY: '1' });
+  assert.equal((await api('GET', '/v1/gowns')).status, 200);
+  assert.equal((await api('POST', '/v1/auth/register', undefined, {})).status, 404);
+  assert.equal((await api('POST', '/v1/payments/checkout', undefined, {})).status, 404);
+  assert.equal((await admin('GET', '/me')).body.siteOnly, true);
+
+  const base = { NODE_ENV: 'production', SITE_ONLY: '1', JWT_SECRET: 'x'.repeat(40), PUBLIC_URL: 'https://x.test' } as NodeJS.ProcessEnv;
+  assert.equal(loadConfig(base).siteOnly, true);
+  assert.throws(() => loadConfig({ ...base, JWT_SECRET: '' }), /JWT_SECRET/);
+  assert.throws(() => loadConfig({ ...base, BOOKING_EMAIL: 'shop@x.test' }), /BOOKING_EMAIL/);
+  assert.throws(() => loadConfig({ ...base, SITE_ONLY: '' }), /TAP_SECRET_KEY/);
+});
+
+test('backups open as a full copy and only the newest fourteen are kept', async () => {
+  const { api, ctx } = await start();
+  await api('POST', '/v1/fittings', undefined, REQUEST);
+  const dir = mkdtempSync(join(tmpdir(), 'etlala-backup-'));
+  try {
+    for (let day = 1; day <= 16; day++) backup(ctx.db, dir, `2027-01-${String(day).padStart(2, '0')}`);
+    const files = readdirSync(dir).sort();
+    assert.equal(files.length, 14);
+    assert.equal(files[0], 'app-2027-01-03.db');
+    const copy = new Db(join(dir, files[13]));
+    assert.equal(copy.get<{ name: string }>('SELECT name FROM fitting_requests')!.name, 'سارة');
+    copy.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('fitting requests are rate limited', async () => {
   const { api } = await start();
   for (let i = 0; i < 5; i++) assert.equal((await api('POST', '/v1/fittings', undefined, REQUEST)).status, 201);
   assert.equal((await api('POST', '/v1/fittings', undefined, REQUEST)).status, 429);
+});
+
+test('a shared gown link shows its own name and picture, and never a hidden gown', async () => {
+  const { ctx, admin } = await start();
+  const tags = (query: object) => shareTags(ctx, query, () => true);
+  assert.match(tags({ gown: 'yasmin' }), /og:title" content="ياسمين/);
+  assert.match(tags({ gown: 'yasmin' }), /og:image" content="http:\/\/localhost:4000\/share\/yasmin\.jpg"/);
+  assert.match(tags({ gown: 'yasmin', lang: 'en' }), /og:title" content="Yasmin/);
+  for (const gown of ['"><script>', ['yasmin', 'toot'], undefined]) {
+    assert.match(tags({ gown }), /share\/lujain\.jpg/);
+    assert.doesNotMatch(tags({ gown }), /<script/);
+  }
+  await admin('PUT', '/gowns/toot', { price: null, currency: null, visible: false });
+  assert.doesNotMatch(tags({ gown: 'toot' }), /toot/);
+  assert.doesNotMatch(shareTags(ctx, { gown: 'yasmin' }, () => false), /og:image/);
 });

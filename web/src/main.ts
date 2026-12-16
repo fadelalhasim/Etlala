@@ -4,7 +4,8 @@ import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
 import { COLLECTIONS, FABRICS, GOWNS, TEXT, type Bi, type FabricId, type Gown, type Lang, type TextKey } from './data';
 import { CITIES } from './heritage';
-import { Stage } from './stage';
+import { COUNTRIES, fullNumber, hereCode } from './countries';
+import { PHONE, Stage } from './stage';
 
 interface Look { color: number; fabric: FabricId; veil: boolean }
 interface Pick extends Look { id: string }
@@ -29,7 +30,9 @@ const memory = {
 
 const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
-let lang: Lang = memory.read<string>('lang', 'ar') === 'en' ? 'en' : 'ar';
+/** A shared link carries the gown and the choices made for it: ?gown=lujain&color=ivory&fabric=satin&veil=1 */
+const shared = new URLSearchParams(location.search);
+let lang: Lang = memory.read<string>('lang', shared.get('lang') ?? 'ar') === 'en' ? 'en' : 'ar';
 const t = (key: TextKey) => TEXT[lang][key];
 const say = (text: Bi) => text[lang];
 
@@ -52,7 +55,13 @@ async function availableGowns(): Promise<Gown[]> {
 const gowns = await availableGowns();
 const looks = new Map<string, Look>(gowns.map((gown) => [gown.id, { color: 0, fabric: gown.fabric, veil: false }]));
 let picks = memory.read<Pick[]>('picks', []).filter((pick) => looks.has(pick.id));
-const linked = gowns.findIndex((gown) => gown.id === location.hash.slice(1));
+const linked = gowns.findIndex((gown) => gown.id === (location.hash.slice(1) || shared.get('gown')));
+if (linked >= 0 && !gowns[linked].city) {
+  const look = looks.get(gowns[linked].id)!;
+  look.color = Math.max(0, gowns[linked].colors.findIndex((color) => color.id === shared.get('color')));
+  look.fabric = FABRICS.find((fabric) => fabric.id === shared.get('fabric'))?.id ?? look.fabric;
+  look.veil = !!gowns[linked].veil && shared.get('veil') === '1';
+}
 let index = Math.max(0, linked);
 let opened = false;
 let stage: Stage | null = null;
@@ -77,10 +86,25 @@ function notice(text: string) {
   setTimeout(() => box.remove(), 6000);
 }
 
+/** Makes long names smaller, so the gown does not hide their last letters. */
+function fitName() {
+  const name = $('name');
+  name.style.fontSize = '';
+  const phone = matchMedia(PHONE).matches;
+  const edge = parseFloat(getComputedStyle(document.querySelector('.bar')!).paddingLeft);
+  const room = phone ? innerWidth - edge * 2 : innerWidth / 2 - edge - innerHeight * 0.24;
+  const range = document.createRange();
+  range.selectNodeContents(name);
+  const { width } = range.getBoundingClientRect();
+  if (width > room) name.style.fontSize = `${(parseFloat(getComputedStyle(name).fontSize) * Math.max(0.45, room / width)).toFixed(1)}px`;
+}
+window.addEventListener('resize', fitName);
+
 // Browsing ---------------------------------------------------------------------
 function drawFocus() {
   const gown = current();
   $('name').textContent = say(gown.name);
+  fitName();
   $('about-name').textContent = say(gown.name);
   $('line').textContent = say(gown.line);
   $<HTMLButtonElement>('prev').disabled = index === 0;
@@ -136,6 +160,7 @@ function cityFacts(id: string) {
       <h3>${t('sources')}</h3><ul>${source(city.piece)}${source(city.also)}</ul><p>${t(city.piece.url.includes('catalogit') ? 'drawn' : 'drawnPlain')}</p></details>`;
 }
 
+const SHARE = '<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V4.5M8 8l4-4 4 4M6 12v7.5h12V12" /></svg>';
 const BACK = '<svg class="flip" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12.5 4 6.5 10l6 6" /></svg>';
 const HEART = '<svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20Z" /></svg>';
 
@@ -172,6 +197,7 @@ function drawTailor() {
     <div class="acts">
       <button class="solid" type="button" data-do="book">${t('book')}</button>
       <button class="round heart" type="button" data-do="pick" aria-pressed="${isPick}" aria-label="${t('save')}" title="${isPick ? t('unsave') : t('save')}">${HEART}</button>
+      <button class="round share" type="button" data-do="share" aria-label="${t('share')}" title="${t('share')}">${SHARE}</button>
     </div>`;
 }
 
@@ -210,7 +236,7 @@ function dress() {
 /** Shows the gown in view in the open panel, also when moving from one to the next. */
 function showGown() {
   lifted.train = lifted.veil = false;
-  history.replaceState(null, '', `#${current().id}`);
+  history.replaceState(null, '', `${location.pathname}#${current().id}`);
   drawTailor();
   dress();
 }
@@ -218,7 +244,7 @@ function showGown() {
 function setOpen(next: boolean, byBrowser = false) {
   if (next === opened) return;
   if (next && !byBrowser) {
-    history.pushState(null, '', `#${current().id}`);
+    history.pushState(null, '', `${location.pathname}#${current().id}`);
     stepped = true;
   } else if (!next && !byBrowser) {
     if (stepped) history.back();
@@ -258,6 +284,7 @@ $('tailor').addEventListener('click', (event) => {
   const look = lookOf(current());
   if (action === 'close') return setOpen(false);
   if (action === 'book') return openBooking();
+  if (action === 'share') return void share();
   if (action === 'pick') togglePick();
   if (color) look.color = Number(color);
   if (fabric) look.fabric = fabric as FabricId;
@@ -267,6 +294,31 @@ $('tailor').addEventListener('click', (event) => {
   $('tailor').querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
   if (!action) dress();
 });
+
+// Sharing ---------------------------------------------------------------------
+async function share() {
+  const gown = current();
+  const look = lookOf(gown);
+  const link = new URL(location.pathname, location.origin);
+  link.searchParams.set('gown', gown.id);
+  if (!gown.city) {
+    link.searchParams.set('color', gown.colors[look.color].id);
+    link.searchParams.set('fabric', look.fabric);
+    if (look.veil) link.searchParams.set('veil', '1');
+  }
+  if (lang === 'en') link.searchParams.set('lang', 'en');
+  // Phones open their own list of chats. Computers copy the link.
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    return navigator.share({ title: say(gown.name), url: link.href }).catch(() => {});
+  }
+  try {
+    await navigator.clipboard.writeText(link.href);
+    notice(t('copied'));
+  } catch {
+    // Without permission to copy, the link is shown ready to be copied by hand.
+    prompt(t('share'), link.href);
+  }
+}
 
 // Saved picks ------------------------------------------------------------------
 function togglePick() {
@@ -321,12 +373,17 @@ function openBooking() {
   const gown = current();
   const details = describe(gown, lookOf(gown));
   const dialog = $<HTMLDialogElement>('booking');
+  const code = memory.read('code', hereCode());
   const today = new Date().toLocaleDateString('en-CA');
   dialog.innerHTML = `<form class="sheet" novalidate>
     <header><h2>${t('bookTitle')}</h2>${CLOSE()}</header>
     <p>${escape(t('bookFor').replace('{gown}', say(gown.name)).replace('{details}', details))}</p>
     <label class="field">${t('name')}<input name="name" autocomplete="name" maxlength="80" /><span class="error" data-for="name" hidden></span></label>
-    <label class="field">${t('phone')}<input name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" /><span class="error" data-for="phone" hidden></span></label>
+    <div class="field"><label for="phone">${t('phone')}</label>
+      <div class="dial">
+        <select name="code" aria-label="${t('country')}">${COUNTRIES.map((item) => `<option value="${item.code}" ${item.code === code ? 'selected' : ''}>${say(item.name)} \u2066+${item.code}\u2069</option>`).join('')}</select>
+        <input id="phone" name="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="tel" maxlength="20" />
+      </div><span class="error" data-for="phone" hidden></span></div>
     <label class="field"><span>${t('date')} <small>(${t('optional')})</small></span><input name="date" type="date" min="${today}" /></label>
     <p class="error" role="alert" data-for="form" hidden></p>
     <button class="solid">${t('send')}</button>
@@ -342,11 +399,21 @@ $('booking').addEventListener('click', (event) => {
   const button = (event.target as HTMLElement).closest('button');
   if (event.target === $('booking') || button?.dataset.do === 'close') $<HTMLDialogElement>('booking').close();
 });
+// A mistake is marked until the visitor starts to correct it.
+$('booking').addEventListener('input', (event) => {
+  const field = event.target as HTMLInputElement;
+  const name = field.name === 'code' ? 'phone' : field.name;
+  const box = $('booking').querySelector<HTMLElement>(`[data-for="${name}"]`);
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  $('booking').querySelector(`[name="${name}"]`)?.setAttribute('aria-invalid', 'false');
+});
 $('booking').addEventListener('submit', async (event) => {
   event.preventDefault();
   const form = event.target as HTMLFormElement;
   const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement).value.trim();
-  const phone = LATIN(value('phone'));
+  const typed = LATIN(value('phone'));
+  const phone = fullNumber(typed, value('code'));
   const show = (name: string, text: string | null) => {
     const box = form.querySelector<HTMLElement>(`[data-for=${name}]`)!;
     box.hidden = !text;
@@ -354,7 +421,7 @@ $('booking').addEventListener('submit', async (event) => {
     (form.elements.namedItem(name) as HTMLElement | null)?.setAttribute('aria-invalid', String(!!text));
   };
   const badName = !value('name');
-  const badPhone = !/^\+?[0-9 ()-]{7,20}$/.test(phone) || phone.replace(/\D/g, '').length < 7;
+  const badPhone = !/^\+?[0-9 ()-]{7,20}$/.test(typed) || typed.replace(/\D/g, '').length < 7 || phone.length > 16;
   show('name', badName ? t('nameError') : null);
   show('phone', badPhone ? t('phoneError') : null);
   show('form', null);
@@ -376,6 +443,7 @@ $('booking').addEventListener('submit', async (event) => {
       }),
     });
     if (!response.ok) throw response.status;
+    memory.write('code', value('code'));
     $('booking').innerHTML = `<div class="sheet"><header><h2 tabindex="-1">${t('sent')}</h2>${CLOSE()}</header><p>${t('sentBody')}</p><button class="solid" type="button" data-do="close">${t('close')}</button></div>`;
     $('booking').querySelector('h2')!.focus();
   } catch (status) {
@@ -457,5 +525,6 @@ try {
   stage = null;
   notice(t('noWebgl'));
 }
+fitName();
 $('curtain').classList.add('gone');
 if (linked >= 0) setOpen(true, true);
