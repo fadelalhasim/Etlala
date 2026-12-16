@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/.env
+server/data
+mobile
+docs
+.git
+.claude
+.codegraph
+**/__pycache__
+web/tools

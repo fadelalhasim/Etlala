@@ -3,10 +3,14 @@ import { loadConfig } from './config.ts';
 import { createContext } from './context.ts';
 import { loadEnvFile } from './env.ts';
 import { backup, backupDir } from './services/backup.ts';
+import { ensureAdmin } from './cli/admin.ts';
 
 loadEnvFile();
 const config = loadConfig();
 const ctx = createContext(config);
+if (await ensureAdmin(ctx.db, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD)) {
+  console.log(`Admin created: ${process.env.ADMIN_EMAIL}`);
+}
 const app = await buildApp(ctx);
 
 await app.listen({ port: config.port, host: config.host });
