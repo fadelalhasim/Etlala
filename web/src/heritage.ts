@@ -9,7 +9,7 @@ import type { Bi, Gown } from './data';
 export interface City {
   /** Garment cut in web/public/models, from web/tools/make_thobes.py. */
   cut: 'thobe' | 'slim' | 'belted' | 'jericho' | 'coat';
-  sleeve: 'narrow' | 'winged' | 'short';
+  sleeve: 'narrow' | 'winged' | 'long' | 'short';
   cloth: Bi;
   shape: Bi;
   work: Bi;
@@ -92,7 +92,7 @@ export const CITIES: Record<string, City> = {
     piece: museum('ثوب-ملق-غباني', '0002.01.0009', '1920-1930'), also: chicago('22-23'),
   },
   ramallah: {
-    cut: 'belted', sleeve: 'winged',
+    cut: 'belted', sleeve: 'long',
     cloth: { ar: 'كتّان «رومي» أبيض منسوج باليد، ومنه الأسود للشتاء والمناسبات', en: 'Handwoven white “rumi” linen, with black for winter and occasions' },
     shape: { ar: 'أكمام مُردّنة وحزام من الأطلس الخمري والأصفر', en: 'Winged sleeves and a sash of burgundy and yellow atlas silk' },
     work: { ar: 'غرزة صليب بالحرير الخمري، على الكم من أعلاه وإسورته فقط', en: 'Cross-stitch in wine-red silk, only on the upper part and cuff of the sleeve' },
@@ -116,7 +116,7 @@ export const CITIES: Record<string, City> = {
     piece: museum('ثوب-جنوب-الخليل', '0002.01.0093', '1940', false), also: foundation('hebron', 'منطقة الخليل', 'the Hebron region'),
   },
   beersheba: {
-    cut: 'thobe', sleeve: 'winged',
+    cut: 'thobe', sleeve: 'long',
     cloth: { ar: 'قطن وكتّان أسود', en: 'Black cotton and linen' },
     shape: { ar: 'ثوب بدوي واسع بأكمام مُردّنة مدبّبة', en: 'A wide Bedouin dress with pointed winged sleeves' },
     work: { ar: 'أشكال هندسية كثيفة بالأحمر مع الأزرق والأصفر والأخضر، وذيل محشوّ بقطبة الحشي', en: 'Dense geometry in red with blue, yellow and green, and a hem filled with tihshaya stitch' },
@@ -124,7 +124,7 @@ export const CITIES: Record<string, City> = {
     piece: museum('ثوب-بدوي-1', '0002.01.0072', '1930-1940'), also: chicago('31-32'),
   },
   jericho: {
-    cut: 'jericho', sleeve: 'winged',
+    cut: 'jericho', sleeve: 'long',
     cloth: { ar: 'قماش أسود', en: 'Black cloth' },
     shape: { ar: 'طوله يصل إلى ثلاثة أضعاف قامة صاحبته، يُرفع بالحزام ويُثنى فوقه طبقات، وأكمامه طويلة مدبّبة', en: 'Up to three times the wearer’s height, drawn up by a belt and folded over it in layers, with long pointed sleeves' },
     work: { ar: 'خيوط رفيعة حول الفتحة وعلى طول الدرزات في القطعة المعروضة', en: 'Fine lines around the opening and along the seams, as on the piece shown' },

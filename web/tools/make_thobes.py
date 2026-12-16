@@ -94,10 +94,17 @@ def arm(side, t):
     return np.stack([x, y, z], axis=-1)
 
 
-def sleeve(side, kind, rows=64, cols=72):
-    """Column 0 runs along the top of the arm, which is where most embroidery sits."""
+# How far the point of the sleeve hangs below the arm, in metres. Measured on the
+# museum photographs against their published lengths: about 48 cm on the Jerusalem
+# and Hebron pieces, 75 cm and more on Beersheba, Ramallah and Jericho.
+WING = {"winged": 0.48, "long": 0.76}
+LENGTH = {"narrow": 1.0, "short": 0.62, "winged": 0.96, "long": 0.96}
+
+
+def sleeve(side, kind, rows=72, cols=80):
+    """The sleeve as cut, before it falls. Column 0 runs along the top of the arm."""
     phi = np.arange(cols) / cols * math.tau
-    end = {"narrow": 1.0, "short": 0.62, "winged": 0.94}[kind]
+    end = LENGTH[kind]
     t = np.linspace(0, end, rows)
     centre = arm(side, t)
     tangent = np.gradient(centre, axis=0)
@@ -108,24 +115,43 @@ def sleeve(side, kind, rows=64, cols=72):
     up = np.where(up[:, 1:2] < 0, -up, up)
     fwd = np.cross(tangent, up) * -side
     under = (1 - np.cos(phi)) / 2
-    if kind == "winged":
-        radius = np.interp(t, [0, 0.04, 0.10, 0.5, 1.0], [0.032, 0.048, 0.062, 0.060, 0.055])
-    else:
-        wide = 1.16 if kind == "short" else 1.0
-        radius = np.interp(t, [0, 0.035, 0.10, 0.5, 1.0], [0.032, 0.046, 0.060, 0.056, 0.048]) * wide
-    crease = 0.0022 * np.sin(t[:, None] * 40 + np.sin(phi) * 2.0) * np.exp(-((t[:, None] - 0.5) / 0.2) ** 2)
-    r = radius[:, None] + crease
-    grid = centre[:, None] + r[..., None] * (up[:, None] * np.cos(phi)[None, :, None] + fwd[:, None] * np.sin(phi)[None, :, None])
-    if kind == "winged":
-        # The irdan: the underside drops to a long point below the wrist.
-        open_up = np.clip((t - 0.16) / (end - 0.16), 0, 1)[:, None]
-        fall = under[None] ** 1.7 * open_up ** 1.25
-        grid[..., 1] -= 0.56 * fall
-        grid[..., 0] += side * 0.030 * fall
-        flat = 1 - 0.72 * under[None] * open_up
+    # Cut flat: about 16 cm deep at the armhole and 12 cm at the cuff.
+    radius = np.interp(t, [0, 0.03, 0.10, 0.5, 1.0], [0.040, 0.054, 0.064, 0.056, 0.044])
+    if kind == "short":
+        radius = radius * 1.15
+    grid = centre[:, None] + radius[:, None, None] * (up[:, None] * np.cos(phi)[None, :, None] + fwd[:, None] * np.sin(phi)[None, :, None])
+    if kind in WING:
+        # The irdan: a triangle of cloth below the arm, running to a point at the wrist.
+        open_up = np.clip((t - 0.10) / (end - 0.10), 0, 1)[:, None]
+        fall = under[None] ** 1.5 * open_up ** 1.15
+        grid[..., 1] -= WING[kind] * fall
+        flat = 1 - 0.62 * under[None] * open_up
         grid[..., 2] = centre[:, None, 2] + (grid[..., 2] - centre[:, None, 2]) * flat
-        grid[..., 2] += 0.020 * np.sin(open_up * 9 + under[None] * 5) * fall
-    return grid
+        grid[..., 2] += 0.018 * np.sin(open_up * 8 + under[None] * 4) * fall
+    return kit.outward(grid, centre)
+
+
+def make_sleeves():
+    """Drops each sleeve over an arm, so it creases and hangs as cloth does."""
+    pieces = []
+    for kind in ("narrow", "short", "winged", "long"):
+        kit.reset()
+        start = sleeve(1, kind)
+        t = np.linspace(-0.06, 1.04, 48)
+        bone = arm(1, np.clip(t, 0, None))
+        bone[:, 0] += np.minimum(t, 0) * 0.3
+        phi = np.arange(20) / 20 * math.tau
+        thick = np.interp(t, [0, 0.5, 1], [0.042, 0.034, 0.025])
+        limb = bone[:, None] + thick[:, None, None] * np.stack([0.75 * np.cos(phi), 0.62 * np.cos(phi), np.sin(phi)], axis=-1)[None]
+        # The arm must face out, or cloth is pushed into it instead of resting on it.
+        settled = kit.simulate(start, 7, [kit.add_mesh("arm", kit.outward(limb, bone))], 70, 1.4, mass=0.15)
+        settled = kit.relax(settled, 2, 5)
+        for label, sign in (("L", -1), ("R", 1)):
+            grid = settled * np.array([sign, 1, 1])
+            piece = dict(name=f"{kind}{label}", grid=kit.outward(grid, arm(sign, np.linspace(0, LENGTH[kind], len(grid)))), closed=True)
+            kit.occlusion([piece])
+            pieces.append(piece)
+    kit.save("sleeves", pieces)
 
 
 def pack_flat(piece):
@@ -183,7 +209,7 @@ def make_plain(name, hem_y, width, depth, hull):
 def make_belted():
     """Gathered by a sash, with the cloth above it blousing over."""
     kit.reset()
-    start, pinned = flat_rows(0.07, 0.60, 0.25, 112)
+    start, pinned = flat_rows(0.07, 0.40, 0.17, 112)
     theta = kit.angles()
     y = start[:, 0, 1]
     waist = 1.085
@@ -202,10 +228,10 @@ def make_belted():
         else:
             t = min(1.0, (waist - height) / 0.30)
             start[r] = snug * (1 - t) + start[r] * t
-    flat_start, _ = flat_rows(0.07, 0.60, 0.25, 112)
+    flat_start, _ = flat_rows(0.07, 0.40, 0.17, 112)
     rows_above = int(np.sum(y >= waist - 0.012))
     # Everything down to the sash is already in place. Only the skirt falls.
-    skirt = settle(start[rows_above - 2:], 2, [legs_hull(), skirt_hull(0.38, 0.20), kit.floor()], stiff=1.4)
+    skirt = settle(start[rows_above - 2:], 2, [legs_hull(), skirt_hull(0.36, 0.16), kit.floor()], stiff=1.4)
     full = np.concatenate([start[:rows_above - 2], skirt])
     piece = dict(name="body", grid=kit.relax(full, 2, 8), closed=True, across=across(flat_start), down=downward(flat_start))
     band_y = np.linspace(waist + 0.048, waist - 0.048, 12)
@@ -267,10 +293,10 @@ def clear_of(grid, inner, gap):
 def make_coat():
     """The northern jillaye: open from the chest to the hem, worn over another dress."""
     kit.reset()
-    base, base_pins = flat_rows(0.07, 0.42, 0.24, 96)
-    under = kit.saved_grid("coat", "body") if KEEP else kit.relax(settle(base, base_pins, [legs_hull(), skirt_hull(0.28, 0.19), kit.floor()], stiff=1.2), 2, base_pins)
+    base, base_pins = flat_rows(0.07, 0.34, 0.19, 96)
+    under = kit.saved_grid("coat", "body") if KEEP else kit.relax(settle(base, base_pins, [legs_hull(), skirt_hull(0.27, 0.16), kit.floor()], stiff=1.2), 2, base_pins)
     kit.reset()
-    closed, pins = flat_rows(0.21, 0.56, 0.30, 104, offset=0.014)
+    closed, pins = flat_rows(0.21, 0.42, 0.22, 104, offset=0.014)
     theta = kit.angles()
     # Open the ring at the front. The edges part a little more toward the hem.
     start = np.empty_like(closed)
@@ -304,18 +330,11 @@ def make_coat():
     finish("coat", [coat, dict(name="body", grid=under, closed=True, across=across(base), down=downward(base))])
 
 
-def make_sleeves():
-    pieces = [dict(name=f"{kind}{label}", grid=sleeve(side, kind), closed=True)
-              for kind in ("narrow", "short", "winged") for label, side in (("L", -1), ("R", 1))]
-    for piece in pieces:
-        kit.occlusion([piece])
-    kit.save("sleeves", pieces)
-
-
+# Hem widths come from the pieces too: 1.3 to 2 metres around, not a full skirt.
 MAKE = {
     "sleeves": make_sleeves,
-    "thobe": lambda: make_plain("thobe", 0.07, 0.62, 0.23, (0.42, 0.20)),
-    "slim": lambda: make_plain("slim", 0.06, 0.50, 0.21, (0.33, 0.18)),
+    "thobe": lambda: make_plain("thobe", 0.07, 0.40, 0.165, (0.36, 0.155)),
+    "slim": lambda: make_plain("slim", 0.06, 0.35, 0.155, (0.31, 0.148)),
     "belted": make_belted,
     "jericho": make_jericho,
     "coat": make_coat,

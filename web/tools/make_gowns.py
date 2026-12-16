@@ -202,7 +202,14 @@ def sleeve(side, kind, rows=60, cols=56):
         radius = radius + flare * 0.092
         fold = flare[:, None] * 0.020 * np.cos(theta * 7 + 0.6)
     r = radius[:, None] + wrinkle + fold
-    return centre[:, None] + r[..., None] * (out[:, None] * np.cos(theta)[None, :, None] + fwd[:, None] * np.sin(theta)[None, :, None])
+    grid = centre[:, None] + r[..., None] * (out[:, None] * np.cos(theta)[None, :, None] + fwd[:, None] * np.sin(theta)[None, :, None])
+    return outward(grid, centre)
+
+
+def outward(grid, centre):
+    """Makes sure a tube faces out. A tube that faces in is lit from the wrong side."""
+    facing = np.sum(normals(grid) * (grid - centre[:, None]), axis=-1).mean()
+    return grid if facing > 0 else np.roll(grid[:, ::-1], 1, 1)
 
 
 def shoulder_band(rows=26):

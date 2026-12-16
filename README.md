@@ -80,6 +80,7 @@ cd web && npm install && npm run build
 
 - **الفساتين وألوانها ونصوصها:** `web/src/data.ts`. الأسعار والإخفاء من لوحة التحكم، صفحة «فساتين 3D».
 - **مواعيد القياس:** تصل إلى لوحة التحكم، صفحة «مواعيد القياس».
+- **الذيل والطرحة قماش حيّ:** محاكاته في `web/src/drape.ts`. لإتاحة رفع ذيل فستان جديد أضف `train: true` في `web/src/data.ts`.
 - **الهوية:** أعلى `web/src/style.css`، وألوان الجدران في `web/src/data.ts`.
 - **فستان جديد:** أضف وصفه في `GOWNS` داخل `web/tools/make_gowns.py`، ثم شغّل Blender، ثم أضفه في `web/src/data.ts` و`server/src/db/reference.ts`:
 
