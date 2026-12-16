@@ -9,6 +9,7 @@
     "start": "node src/index.ts",
     "seed": "node src/db/seed.ts",
     "admin:create": "node src/cli/create-admin.ts",
+    "backup": "node src/cli/backup.ts",
     "demo:clear": "node src/cli/clear-demo.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"

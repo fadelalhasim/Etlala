@@ -1,22 +1,34 @@
-import { Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { MessageCircle, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { api, useResource } from '../api';
 import { useI18n } from '../i18n';
 import { Loading, PageHead, formatDate } from '../ui';
 
-export function Fittings() {
+/** WhatsApp needs the country code. Older requests without one can only be called. */
+function chatLink(phone: string, text: string) {
+  const digits = phone.replace(/[^+\d]/g, '').replace(/^00/, '+');
+  return digits.startsWith('+') ? `https://wa.me/${digits.slice(1)}?text=${encodeURIComponent(text)}` : null;
+}
+
+export function Fittings({ waiting, onChange }: { waiting: number; onChange: () => void }) {
   const { t, lang, pick } = useI18n();
   const { data, error, reload } = useResource('/fittings');
+  useEffect(() => {
+    void reload();
+  }, [waiting, reload]);
   if (!data) return <Loading error={error} />;
 
+  const noted = data.fittings.some((row: any) => row.note);
   const setStatus = async (id: string, status: string) => {
     await api(`/fittings/${id}`, 'PUT', { status });
     await reload();
+    onChange();
   };
   const remove = async (id: string) => {
     if (!window.confirm(t('confirmDeleteFitting'))) return;
     await api(`/fittings/${id}`, 'DELETE');
     await reload();
+    onChange();
   };
 
   return (
@@ -25,19 +37,21 @@ export function Fittings() {
       {data.fittings.length === 0 ? <div className="card empty">{t('noData')}</div> : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>{t('date')}</th><th>{t('name')}</th><th>{t('phone')}</th><th>{t('gown')}</th><th>{t('eventDate')}</th><th>{t('note')}</th><th>{t('status')}</th><th /></tr></thead>
+            <thead><tr><th>{t('date')}</th><th>{t('name')}</th><th>{t('phone')}</th><th>{t('gown')}</th><th>{t('eventDate')}</th>{noted && <th>{t('note')}</th>}<th>{t('status')}</th><th /></tr></thead>
             <tbody>
-              {data.fittings.map((row: any) => (
-                <tr key={row.id}>
+              {data.fittings.map((row: any) => {
+                const chat = chatLink(row.phone, t('whatsappHello').replace('{name}', row.name).replace('{gown}', pick(row)));
+                return <tr key={row.id}>
                   <td>{formatDate(row.created_at, lang)}</td>
                   <td>{row.name}</td>
-                  <td><a className="mono" href={`tel:${row.phone.replace(/[^+\d]/g, '')}`}>{row.phone}</a></td>
+                  <td><a className="mono" href={`tel:${row.phone.replace(/[^+\d]/g, '')}`}>{row.phone}</a>
+                    {chat && <div><a className="btn small" style={{ marginTop: 6 }} href={chat} target="_blank" rel="noopener"><MessageCircle size={15} aria-hidden />{t('whatsapp')}</a></div>}</td>
                   <td>
-                    {pick(row)}
+                    <a href={`/?gown=${row.gown_id}`} target="_blank" rel="noopener" title={t('seeGown')}>{pick(row)}</a>
                     <div className="hint">{[row.color, row.fabric, row.veil === 1 ? t('withVeil') : null].filter(Boolean).join('، ')}</div>
                   </td>
                   <td>{formatDate(row.event_date, lang)}</td>
-                  <td>{row.note}</td>
+                  {noted && <td>{row.note}</td>}
                   <td>
                     <select className="input" aria-label={t('status')} value={row.status} onChange={(e) => setStatus(row.id, e.target.value)}>
                       <option value="new">{t('fittingNew')}</option>
@@ -46,8 +60,8 @@ export function Fittings() {
                     </select>
                   </td>
                   <td><button className="btn small danger" aria-label={t('deleteFitting')} onClick={() => remove(row.id)}><Trash2 size={15} aria-hidden /></button></td>
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
         </div>

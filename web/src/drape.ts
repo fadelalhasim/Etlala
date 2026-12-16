@@ -43,6 +43,7 @@ export class Drape {
   private local: Float32Array;
   private links: Int32Array;
   private lengths: Float32Array;
+  private threads = 0;
   private slack: Float32Array;
   private move: Uint16Array;
   private twist: Uint16Array;
@@ -122,6 +123,10 @@ export class Drape {
     for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
       join(r, c, 1, 0, 0.5);
       join(r, c, 0, 1, 0.35);
+    }
+    // Threads keep the cloth's size, so they are solved every pass. Stiffness needs fewer.
+    this.threads = slack.length;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) {
       join(r, c, 1, 1, 0.12);
       join(r, c, 1, -1, 0.12);
       join(r, c, 2, 0, 0.06);
@@ -307,7 +312,8 @@ export class Drape {
 
     if (this.held >= 0) this.follow(pose.turn);
     for (let pass = 0; pass < 5; pass++) {
-      for (let k = 0; k < lengths.length; k++) {
+      const last = pass % 2 === 0 ? lengths.length : this.threads;
+      for (let k = 0; k < last; k++) {
         const a = links[k * 2];
         const b = links[k * 2 + 1];
         const wa = a === this.held ? 0 : free[a];

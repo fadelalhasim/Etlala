@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { ApiError, type AppContext } from '../context.ts';
 import { now } from '../db/index.ts';
 import { currencyMap, fromMinor, toMinor } from '../lib/money.ts';
@@ -24,6 +24,25 @@ interface FittingBody {
   fabric?: string;
   veil?: boolean;
   note?: string;
+}
+
+/** Tells the shop about a new request. A mail problem is logged and never reaches the customer. */
+function tellShop(ctx: AppContext, log: FastifyBaseLogger, gown: { name_ar: string }, body: FittingBody) {
+  const { config, mailer } = ctx;
+  if (!config.bookingEmail) return;
+  const lines = [
+    `الاسم: ${body.name.trim()}`,
+    `الهاتف: ${body.phone.trim()}`,
+    `الفستان: ${gown.name_ar}`,
+    body.eventDate && `تاريخ المناسبة: ${body.eventDate}`,
+    '',
+    `التفاصيل في لوحة التحكم: ${config.publicUrl}/admin/`,
+  ];
+  mailer({
+    to: config.bookingEmail,
+    subject: `طلب موعد قياس جديد: ${gown.name_ar}`,
+    text: lines.filter((line) => line !== undefined).join('\n'),
+  }).catch((error) => log.error(error, 'The fitting request was saved but its email was not sent'));
 }
 
 /** Public side of the 3D website. */
@@ -72,13 +91,15 @@ export function gownRoutes(app: FastifyInstance, ctx: AppContext) {
     },
     async (request, reply) => {
       const { body } = request;
-      if (!db.get('SELECT id FROM gowns WHERE id = ? AND visible = 1', body.gownId)) throw new ApiError(404, 'gown_not_found');
+      const gown = db.get<{ name_ar: string }>('SELECT name_ar FROM gowns WHERE id = ? AND visible = 1', body.gownId);
+      if (!gown) throw new ApiError(404, 'gown_not_found');
       db.run(
         `INSERT INTO fitting_requests (id, gown_id, name, phone, event_date, color, fabric, veil, note, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         randomUUID(), body.gownId, body.name.trim(), body.phone.trim(), body.eventDate ?? null, body.color ?? null,
         body.fabric ?? null, body.veil ? 1 : 0, body.note?.trim() || null, now(),
       );
+      tellShop(ctx, request.log, gown, body);
       reply.code(201);
       return { ok: true };
     },
@@ -133,6 +154,10 @@ export function gownAdminRoutes(admin: FastifyInstance, ctx: AppContext) {
        ORDER BY f.status = 'new' DESC, f.created_at DESC LIMIT 200`,
     ),
   }));
+
+  admin.get('/admin/api/fittings/new', async () =>
+    db.get(`SELECT COUNT(*) AS count FROM fitting_requests WHERE status = 'new'`),
+  );
 
   admin.put<{ Params: { id: string }; Body: { status: string } }>(
     '/admin/api/fittings/:id',
