@@ -102,7 +102,11 @@ const addDays = (date: string, days: number) => {
   return next.toLocaleDateString('en-CA');
 };
 const today = () => new Date().toLocaleDateString('en-CA');
-const sizesOf = (item: Item) => (item.sizes ?? '').split(/[,،\s]+/).map((size) => size.trim()).filter(Boolean);
+/** Commas separate the options, so «50 مل» stays one. Without commas, spaces do. */
+const sizesOf = (item: Item) => {
+  const text = item.sizes ?? '';
+  return text.split(/[,،]/.test(text) ? /[,،]+/ : /\s+/).map((size) => size.trim()).filter(Boolean);
+};
 const chatTo = (text: string) => (shop.whatsapp ? `https://wa.me/${shop.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(text)}` : '');
 
 function notice(text: string) {

@@ -105,9 +105,22 @@ export class Spin {
   /** Turns a little by itself when first shown, so visitors see it can be turned. */
   hint() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    this.speed = 0.9;
-    if (!this.frame) this.frame = requestAnimationFrame(this.tick);
+    // A short swing that comes back, so the piece still faces the front afterwards.
+    const from = this.position;
+    const start = performance.now();
+    const swing = (now: number) => {
+      if (!this.alive || this.pointer || this.position !== this.swung) return;
+      const k = Math.min(1, (now - start) / 1600);
+      this.position = this.swung = from + Math.sin(k * Math.PI) * 4;
+      this.draw();
+      if (k < 1) requestAnimationFrame(swing);
+    };
+    this.swung = from;
+    requestAnimationFrame(swing);
   }
+
+  /** Where the hint last put the piece. Any other position means the visitor took over. */
+  private swung = NaN;
 
   setZoom(on: boolean, at = { x: 0.5, y: 0.5 }) {
     this.zoom = on ? 2.6 : 1;
