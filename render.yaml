@@ -1,0 +1,18 @@
+# A trial of the shops platform on Render's free plan.
+# Free instances keep no disk: shops, pieces and pictures are lost when the
+# service restarts or sleeps after about 15 minutes without visitors.
+services:
+  - type: web
+    name: etlala-shops
+    runtime: docker
+    plan: free
+    branch: rental-platform
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

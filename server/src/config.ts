@@ -58,7 +58,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: env.HOST ?? '0.0.0.0',
     dbPath,
     mediaDir: env.MEDIA_DIR ?? (dbPath === ':memory:' ? join(tmpdir(), `etlala-media-${randomBytes(6).toString('hex')}`) : join(dirname(dbPath), 'media')),
-    publicUrl: (env.PUBLIC_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
+    // Hosts such as Render and Railway tell the server its own address, so a trial needs no PUBLIC_URL.
+    publicUrl: (env.PUBLIC_URL ?? env.RENDER_EXTERNAL_URL ?? (env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : `http://localhost:${port}`)).replace(/\/$/, ''),
     webAppUrl: (env.WEB_APP_URL ?? 'http://localhost:8081').replace(/\/$/, ''),
     appScheme: env.APP_SCHEME ?? 'looks',
     corsOrigins: (env.CORS_ORIGINS ?? 'http://localhost:8081').split(',').map((origin) => origin.trim()).filter(Boolean),

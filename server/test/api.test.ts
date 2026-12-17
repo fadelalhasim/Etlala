@@ -198,3 +198,11 @@ test('unsafe production settings stop the server from starting', () => {
   assert.throws(() => loadConfig({ ...base, TAP_SECRET_KEY: 'sk_live_1', REVENUECAT_WEBHOOK_AUTH: 'short' } as NodeJS.ProcessEnv), /WEBHOOK_AUTH/);
   assert.equal(loadConfig({ ...base, TAP_SECRET_KEY: 'sk_live_1' } as NodeJS.ProcessEnv).payment.provider, 'tap');
 });
+
+test('a host that names its own address needs no PUBLIC_URL', () => {
+  const site = { NODE_ENV: 'production', SITE_ONLY: '1', JWT_SECRET: 'y'.repeat(40) } as NodeJS.ProcessEnv;
+  assert.equal(loadConfig({ ...site, RENDER_EXTERNAL_URL: 'https://shops.onrender.com' }).publicUrl, 'https://shops.onrender.com');
+  assert.equal(loadConfig({ ...site, RAILWAY_PUBLIC_DOMAIN: 'shops.up.railway.app' }).publicUrl, 'https://shops.up.railway.app');
+  assert.equal(loadConfig({ ...site, PUBLIC_URL: 'https://shops.example', RENDER_EXTERNAL_URL: 'https://x.onrender.com' }).publicUrl, 'https://shops.example');
+  assert.throws(() => loadConfig(site), /PUBLIC_URL/);
+});
